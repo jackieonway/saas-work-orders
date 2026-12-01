@@ -29,14 +29,6 @@ impl Action {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Scope {
-    SelfOnly,
-    Org,
-    OrgSubtree,
-    Tenant,
-}
-
 /// This value is constructed only after fresh introspection and context checks.
 /// It deliberately contains no token or confidential client credential.
 #[derive(Clone, PartialEq, Eq)]
@@ -47,14 +39,7 @@ enum Actor {
         organization_name: String,
         owner_display_name: String,
     },
-    Machine {
-        client_id: Uuid,
-        source_application_id: Uuid,
-        credential_version: i64,
-        delegation_id: Uuid,
-        delegation_version: i64,
-        organization_id: Option<Uuid>,
-    },
+    Machine { client_id: Uuid, source_application_id: Uuid, credential_version: i64, delegation_id: Uuid, delegation_version: i64, organization_id: Option<Uuid> },
 }
 
 #[derive(Clone)]
@@ -62,8 +47,6 @@ pub(crate) struct Authorized {
     tenant_id: Uuid,
     actor: Actor,
     organization_ceiling: Option<Vec<Uuid>>,
-    scope: Scope,
-    grant_organization_ids: Vec<Uuid>,
     action: Action,
     expires_at: i64,
     source_binding: String,
@@ -72,8 +55,6 @@ pub(crate) struct Authorized {
 pub(crate) struct ReminderAuthorized {
     read: Authorized,
     application: Uuid,
-    notification_scope: Scope,
-    notification_organizations: Vec<Uuid>,
 }
 
 impl ReminderAuthorized {
@@ -99,14 +80,8 @@ impl ReminderAuthorized {
         {
             return Err(ApiError::data_denied());
         }
-        let allowed = match self.notification_scope {
-            Scope::SelfOnly => {
-                organization == self.read.organization_id()? && user == self.read.user_id()?
-            }
-            Scope::Org => organization == self.read.organization_id()?,
-            Scope::OrgSubtree => self.notification_organizations.contains(&organization),
-            Scope::Tenant => true,
-        };
+        let _ = user;
+        let allowed = self.read.organization_ceiling.as_ref().is_none_or(|ids| ids.contains(&organization));
         if allowed {
             Ok(())
         } else {
@@ -121,8 +96,6 @@ impl Authorized {
             && self.actor == other.actor
             && self.tenant_id == other.tenant_id
             && self.organization_ceiling == other.organization_ceiling
-            && self.scope == other.scope
-            && self.grant_organization_ids == other.grant_organization_ids
             && self.action == other.action
     }
     pub(super) fn retain_deadline(&mut self, original: &Self) {
@@ -168,12 +141,7 @@ impl Authorized {
             Actor::Machine { .. } => Err(ApiError::data_denied()),
         }
     }
-    pub(super) fn filter_user(&self) -> Option<Uuid> {
-        match self.actor {
-            Actor::User { user_id, .. } => Some(user_id),
-            Actor::Machine { .. } => None,
-        }
-    }
+    #[cfg(test)]
     pub(super) fn filter_organization(&self) -> Option<Uuid> {
         match self.actor {
             Actor::User {
@@ -185,8 +153,7 @@ impl Authorized {
         }
     }
     /// Creation and assignment changes must stay in the directory-like target
-    /// boundary. An existing SELF ticket may still be updated in a visible child
-    /// organization without changing its assignment.
+    /// boundary, including for updates in visible child organizations.
     pub(crate) fn require_organization(&self, target: Uuid) -> Result<(), ApiError> {
         self.require_person()?;
         self.assert_fresh()?;
@@ -197,11 +164,7 @@ impl Authorized {
         {
             return Err(ApiError::data_denied());
         }
-        let allowed = match self.scope {
-            Scope::SelfOnly | Scope::Org => target == self.organization_id()?,
-            Scope::OrgSubtree => self.grant_organization_ids.contains(&target),
-            Scope::Tenant => true,
-        };
+        let allowed = self.organization_ceiling.as_ref().is_none_or(|ids| ids.contains(&target));
         if allowed {
             Ok(())
         } else {
@@ -211,14 +174,8 @@ impl Authorized {
     pub(crate) fn organization_ceiling(&self) -> Option<&[Uuid]> {
         self.organization_ceiling.as_deref()
     }
-    pub(crate) fn scope(&self) -> Scope {
-        self.scope
-    }
     pub(super) fn action(&self) -> Action {
         self.action
-    }
-    pub(crate) fn grant_organization_ids(&self) -> &[Uuid] {
-        &self.grant_organization_ids
     }
     pub(crate) fn assert_fresh(&self) -> Result<(), ApiError> {
         if self.expires_at <= now_millis() {
@@ -234,8 +191,29 @@ impl Authorized {
             Err(operation_denied())
         }
     }
-}
 
+}
+pub(super) fn intersect_export(mut export: Authorized, read: Authorized) -> Result<Authorized, ApiError> {
+    if export.action != Action::Export || read.action != Action::Read || export.tenant_id != read.tenant_id {
+        return Err(ApiError::invalid_context());
+    }
+    let same = match (&export.actor, &read.actor) {
+        (Actor::User { user_id: a, organization_id: x, .. }, Actor::User { user_id: b, organization_id: y, .. }) => a == b && x == y,
+        (Actor::Machine { client_id: a, source_application_id: x, credential_version: c, .. }, Actor::Machine { client_id: b, source_application_id: y, credential_version: d, .. }) => a == b && x == y && c == d,
+        _ => false,
+    };
+    if !same { return Err(ApiError::invalid_context()); }
+    export.organization_ceiling = match (&export.organization_ceiling, &read.organization_ceiling) {
+        (None, None) => None,
+        (Some(a), None) | (None, Some(a)) => Some(a.clone()),
+        (Some(a), Some(b)) => Some(a.iter().filter(|id| b.contains(id)).copied().collect()),
+    };
+    if export.organization_ceiling.as_ref().is_some_and(Vec::is_empty) { return Err(ApiError::data_denied()); }
+    export.expires_at = export.expires_at.min(read.expires_at);
+    use sha2::Digest;
+    export.source_binding = format!("{:x}", sha2::Sha256::digest(format!("{}:{}", export.source_binding, read.source_binding).as_bytes()));
+    Ok(export)
+}
 pub(super) struct TokenIdentity {
     user: Uuid,
     tenant: Uuid,
@@ -309,7 +287,7 @@ pub(super) fn validate_context(
             Some(ids)
         }
     };
-    let (scope, organization_ids) = grant(context, identity, "ticket", action.as_str())?;
+    require_permission(context, "ticket", action.as_str())?;
     // Context expiration may use fractional seconds up to the token's second;
     // requests still stop at the stricter token instant, matching the old API.
     let effective_expiry = i128::from(expires_at).min(identity.expires_at) as i64;
@@ -340,8 +318,6 @@ pub(super) fn validate_context(
             owner_display_name: owner_display_name.to_owned(),
         },
         organization_ceiling,
-        scope,
-        grant_organization_ids: organization_ids,
         action,
         expires_at: effective_expiry,
         source_binding: hash.to_owned(),
@@ -354,8 +330,7 @@ pub(super) fn validate_reminder(
     now: i64,
 ) -> Result<ReminderAuthorized, ApiError> {
     let read = validate_context(identity, context, Action::Read, now)?;
-    let (notification_scope, notification_organizations) =
-        grant(context, identity, "notification", "publish")?;
+    require_permission(context, "notification", "publish")?;
     let application = context
         .pointer("/application/id")
         .and_then(id)
@@ -363,73 +338,18 @@ pub(super) fn validate_reminder(
     Ok(ReminderAuthorized {
         read,
         application,
-        notification_scope,
-        notification_organizations,
     })
-}
-
-fn grant(
-    context: &Value,
-    identity: &TokenIdentity,
-    resource: &str,
-    action: &str,
-) -> Result<(Scope, Vec<Uuid>), ApiError> {
-    let permission = format!("{resource}:{action}");
-    if !context
-        .get("permissions")
-        .and_then(Value::as_array)
-        .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(&permission)))
-    {
-        return Err(operation_denied());
-    }
-    let grants = context
-        .get("dataGrants")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let mut matching = grants.iter().filter(|grant| {
-        grant.get("resource").and_then(Value::as_str) == Some(resource)
-            && grant.get("action").and_then(Value::as_str) == Some(action)
-    });
-    let grant = matching.next().ok_or_else(ApiError::data_denied)?;
-    if matching.next().is_some()
-        || grant.get("tenantId").and_then(id) != Some(identity.tenant)
-        || grant.get("subjectUserId").and_then(id) != Some(identity.user)
-    {
-        return Err(ApiError::data_denied());
-    }
-    let organization_ids = grant
-        .get("organizationIds")
-        .and_then(organization_ids)
-        .ok_or_else(ApiError::data_denied)?;
-    let scope = match grant.get("scope").and_then(Value::as_str) {
-        Some("SELF")
-            if organization_ids.is_empty() || organization_ids.contains(&identity.organization) =>
-        {
-            Scope::SelfOnly
-        }
-        Some("ORG") if organization_ids == [identity.organization] => Scope::Org,
-        Some("ORG_SUBTREE") if organization_ids.contains(&identity.organization) => {
-            Scope::OrgSubtree
-        }
-        Some("TENANT") if organization_ids.is_empty() => Scope::Tenant,
-        _ => return Err(ApiError::data_denied()),
-    };
-    Ok((scope, organization_ids))
 }
 
 fn organization_ids(value: &Value) -> Option<Vec<Uuid>> {
     let values = value.as_array()?;
-    if values.len() > 10_000 {
-        return None;
-    }
-    values
-        .iter()
-        .map(id)
-        .collect::<Option<BTreeSet<_>>>()
-        .map(|ids| ids.into_iter().collect())
+    if values.len() > 10_000 { return None; }
+    values.iter().map(id).collect::<Option<BTreeSet<_>>>().map(|ids| ids.into_iter().collect())
 }
-
+fn require_permission(context: &Value, resource: &str, action: &str) -> Result<(), ApiError> {
+    let permission = format!("{resource}:{action}");
+    if context.get("permissions").and_then(Value::as_array).is_some_and(|items| items.iter().any(|p| p.as_str() == Some(&permission))) { Ok(()) } else { Err(operation_denied()) }
+}
 pub(super) fn operation_denied() -> ApiError {
     ApiError::new(403, "OPERATION_DENIED", "当前用户没有该操作权限")
 }

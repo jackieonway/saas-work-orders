@@ -48,15 +48,6 @@
         "info"
       ]
     },
-    "MicroDataScope": {
-      "type": "string",
-      "enum": [
-        "SELF",
-        "ORG",
-        "ORG_SUBTREE",
-        "TENANT"
-      ]
-    },
     "NotificationType": {
       "type": "string",
       "enum": [
@@ -147,49 +138,6 @@
         },
         "code": {
           "type": "string"
-        }
-      }
-    },
-    "MicroDataGrant": {
-      "type": "object",
-      "required": [
-        "resource",
-        "action",
-        "scope",
-        "subjectUserId",
-        "tenantId",
-        "organizationIds"
-      ],
-      "properties": {
-        "resource": {
-          "type": "string",
-          "minLength": 1
-        },
-        "action": {
-          "type": "string",
-          "minLength": 1
-        },
-        "scope": {
-          "$ref": "#/$defs/MicroDataScope"
-        },
-        "subjectUserId": {
-          "type": "string",
-          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-          "minLength": 1
-        },
-        "tenantId": {
-          "type": "string",
-          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-          "minLength": 1
-        },
-        "organizationIds": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
-            "minLength": 1
-          },
-          "maxItems": 10000
         }
       }
     },
@@ -313,7 +261,6 @@
         "organization",
         "roles",
         "permissions",
-        "dataGrants",
         "menus"
       ],
       "properties": {
@@ -368,12 +315,6 @@
             "type": "string"
           }
         },
-        "dataGrants": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/MicroDataGrant"
-          }
-        },
         "menus": {
           "type": "array",
           "items": {
@@ -400,7 +341,6 @@
         "organizationScopeIds",
         "roles",
         "permissions",
-        "dataGrants",
         "theme",
         "menus"
       ],
@@ -487,12 +427,6 @@
           "type": "array",
           "items": {
             "type": "string"
-          }
-        },
-        "dataGrants": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/MicroDataGrant"
           }
         },
         "theme": {

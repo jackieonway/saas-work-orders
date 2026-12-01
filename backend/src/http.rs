@@ -185,7 +185,7 @@ async fn export(
         return Ok(business_unavailable().await);
     };
     let auth = authorizer
-        .authorize(bearer(request.headers())?, Action::Export, &id.0)
+        .authorize_export(bearer(request.headers())?, &id.0)
         .await?;
     let bytes = crate::reads::export(&state.pool, &auth, request.uri().query()).await?;
     let mut response = Response::new(axum::body::Body::from(bytes));

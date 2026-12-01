@@ -32,7 +32,7 @@ qiankun 加载 HTML 后调用 `bootstrap`、`mount`、`update`、`unmount`。宿
 }
 ```
 
-`platform` 必须符合 SDK 2.0 的 `MicroProps`，包含正确应用 code/basePath、用户、租户、组织、应用令牌、令牌及上下文到期时间、`contextEpoch`、`contextVersion`、权限、数据授权和有效的 `AbortSignal`。qiankun 注入的 `name`、`container` 等元数据由生命周期适配层处理，不传入严格 SDK 契约。`mount` 在 `props.container` 内定位 `[data-work-orders-mount]`，缺失上下文或容器时拒绝挂载；已取消的上下文不挂载。
+`platform` 必须符合 SDK 2.0 的 `MicroProps`，包含正确应用 code/basePath、用户、租户、组织、应用令牌、令牌及上下文到期时间、`contextEpoch`、`contextVersion`、功能权限、组织边界和有效的 `AbortSignal`。qiankun 注入的 `name`、`container` 等元数据由生命周期适配层处理，不传入严格 SDK 契约。`mount` 在 `props.container` 内定位 `[data-work-orders-mount]`，缺失上下文或容器时拒绝挂载；已取消的上下文不挂载。
 
 页面从 `routePath` 读取当前路由，并通过 `onNavigate` 请求平台导航。支持列表 `/micro/work-orders`、创建 `/micro/work-orders/ticket-create` 和详情 `/micro/work-orders/tickets/:id`。后续路由、主题和授权更新通过 `update` 传入，不依赖 iframe 消息或子应用自行改写浏览器历史。CSV 先由 API 校验 `ticket:export`，再交给宿主下载服务；缺少服务会报错，不生成替代的本地下载通道。
 

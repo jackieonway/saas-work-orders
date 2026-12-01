@@ -82,19 +82,6 @@ pub enum MicroNotifyVariant {
     Info,
 }
 
-/// Public wire type generated from `$defs.MicroDataScope`; validation is separate from authorization.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MicroDataScope {
-    #[serde(rename = "SELF")]
-    SelfScope,
-    #[serde(rename = "ORG")]
-    Org,
-    #[serde(rename = "ORG_SUBTREE")]
-    OrgSubtree,
-    #[serde(rename = "TENANT")]
-    Tenant,
-}
-
 /// Public wire type generated from `$defs.NotificationType`; validation is separate from authorization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NotificationType {
@@ -142,18 +129,6 @@ pub struct MicroRole {
     pub id: String,
     pub name: String,
     pub code: String,
-}
-
-/// Public wire type generated from `$defs.MicroDataGrant`; validation is separate from authorization.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MicroDataGrant {
-    pub resource: String,
-    pub action: String,
-    pub scope: MicroDataScope,
-    pub subject_user_id: String,
-    pub tenant_id: String,
-    pub organization_ids: Vec<String>,
 }
 
 /// Public wire type generated from `$defs.MicroMenuType`; validation is separate from authorization.
@@ -224,7 +199,6 @@ pub struct AppAuthorizationContext {
     pub organization_scope_ids: OptionalNullable<Vec<String>>,
     pub roles: Vec<MicroRole>,
     pub permissions: Vec<String>,
-    pub data_grants: Vec<MicroDataGrant>,
     pub menus: Vec<MicroMenuItem>,
 }
 
@@ -254,7 +228,6 @@ pub struct MicroPropsWire {
     pub organization_scope_ids: Option<Vec<String>>,
     pub roles: Vec<MicroRole>,
     pub permissions: Vec<String>,
-    pub data_grants: Vec<MicroDataGrant>,
     pub theme: MicroTheme,
     pub menus: Vec<MicroMenuItem>,
 }
@@ -479,19 +452,12 @@ fn context_ids(
     tenant: &MicroTenant,
     organization: &MicroOrganization,
     roles: &[MicroRole],
-    grants: &[MicroDataGrant],
     menus: &[MicroMenuItem],
 ) -> bool {
     if ![&user.id, &tenant.id, &organization.id]
         .into_iter()
         .all(|id| uuid_v7(id))
         || roles.iter().any(|role| !uuid_v7(&role.id))
-        || grants.iter().any(|grant| {
-            !uuid_v7(&grant.subject_user_id)
-                || !uuid_v7(&grant.tenant_id)
-                || grant.organization_ids.len() > ORGANIZATION_LIMIT
-                || grant.organization_ids.iter().any(|id| !uuid_v7(id))
-        })
     {
         return false;
     }
@@ -542,20 +508,12 @@ impl AppAuthorizationContext {
                 &self.tenant,
                 &self.organization,
                 &self.roles,
-                &self.data_grants,
                 &self.menus,
             )
         {
             return Err(ProtocolError);
         }
         self.organization_ceiling()?;
-        if self
-            .data_grants
-            .iter()
-            .any(|grant| grant.organization_ids.len() > ORGANIZATION_LIMIT)
-        {
-            return Err(ProtocolError);
-        }
         Ok(())
     }
     /// Read a bounded public context without logging or retaining parser errors.
@@ -582,7 +540,6 @@ impl MicroPropsWire {
                 &self.tenant,
                 &self.organization,
                 &self.roles,
-                &self.data_grants,
                 &self.menus,
             )
         {

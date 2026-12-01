@@ -173,9 +173,6 @@ struct Scenario {
     identity: Identity,
     member_type: &'static str,
     permissions: Vec<String>,
-    grants: Vec<String>,
-    scope: &'static str,
-    organization_ids: Vec<Uuid>,
     ceiling: Value,
     expires_at: Option<chrono::DateTime<Utc>>,
     organization_name: String,
@@ -193,9 +190,6 @@ impl Scenario {
             identity,
             member_type: "EMPLOYEE",
             permissions: actions.iter().map(|a| format!("ticket:{a}")).collect(),
-            grants: actions.iter().map(|a| (*a).to_owned()).collect(),
-            scope: "TENANT",
-            organization_ids: vec![],
             ceiling: Value::Null,
             expires_at: None,
             organization_name: "写入组织".into(),
@@ -241,11 +235,7 @@ impl Scenario {
             "tenant":{"id":self.identity.tenant.to_string()},
             "organization":{"id":self.identity.org.to_string(),"name":self.organization_name},
             "application":{"id":"33333333-3333-7333-8333-333333333333"},"organizationScopeIds":self.ceiling,
-            "permissions":self.permissions,"dataGrants":self.grants.iter().map(|action|json!({
-                "resource":"ticket","action":action,"tenantId":self.identity.tenant.to_string(),
-                "subjectUserId":self.identity.user.to_string(),"scope":self.scope,
-                "organizationIds":self.organization_ids.iter().map(Uuid::to_string).collect::<Vec<_>>()
-            })).collect::<Vec<_>>()})
+            "permissions":self.permissions})
     }
 }
 
@@ -884,53 +874,12 @@ async fn directory_authorization_and_scope_matrix() {
             h.add_member(selected(f.identity, Uuid::now_v7(), organization), "Member");
         }
         let cases = [
-            (
-                "SELF",
-                vec![],
-                Value::Null,
-                vec![f.identity.org],
-                vec![child, peer, parent],
-            ),
-            (
-                "ORG",
-                vec![f.identity.org],
-                Value::Null,
-                vec![f.identity.org],
-                vec![child, peer, parent],
-            ),
-            (
-                "ORG_SUBTREE",
-                vec![f.identity.org, child],
-                Value::Null,
-                vec![f.identity.org, child],
-                vec![peer, parent],
-            ),
-            (
-                "ORG_SUBTREE",
-                vec![f.identity.org, child],
-                jids(&[f.identity.org]),
-                vec![f.identity.org],
-                vec![child, peer, parent],
-            ),
-            (
-                "TENANT",
-                vec![],
-                jids(&[f.identity.org, child]),
-                vec![f.identity.org, child],
-                vec![peer, parent],
-            ),
-            (
-                "TENANT",
-                vec![],
-                Value::Null,
-                vec![f.identity.org, child, peer, parent],
-                vec![],
-            ),
+            ("current", jids(&[f.identity.org]), vec![f.identity.org], vec![child, peer, parent]),
+            ("child", jids(&[f.identity.org, child]), vec![f.identity.org, child], vec![peer, parent]),
+            ("tenant", Value::Null, vec![f.identity.org, child, peer, parent], vec![]),
         ];
-        for (scope, organizations, ceiling, allowed, denied) in cases {
+        for (scope, ceiling, allowed, denied) in cases {
             let mut scenario = Scenario::allowed(f.identity);
-            scenario.scope = scope;
-            scenario.organization_ids = organizations;
             scenario.ceiling = ceiling;
             h.put("scoped", scenario);
             for organization in allowed {
@@ -957,25 +906,12 @@ async fn directory_authorization_and_scope_matrix() {
                 );
             }
         }
-        for permission_missing in [true, false] {
-            let mut scenario = Scenario::allowed(f.identity);
-            if permission_missing {
-                scenario.permissions.retain(|p| p != "ticket:create");
-            } else {
-                scenario.grants.retain(|a| a != "create");
-            }
-            h.put("denied", scenario);
-            let before = h.member_calls().len();
-            h.get("denied", "/assignees?action=create").await.error(
-                403,
-                if permission_missing {
-                    "OPERATION_DENIED"
-                } else {
-                    "DATA_DENIED"
-                },
-            );
-            assert_eq!(h.member_calls().len(), before);
-        }
+        let mut scenario = Scenario::allowed(f.identity);
+        scenario.permissions.retain(|p| p != "ticket:create");
+        h.put("denied", scenario);
+        let before = h.member_calls().len();
+        h.get("denied", "/assignees?action=create").await.error(403, "OPERATION_DENIED");
+        assert_eq!(h.member_calls().len(), before);
     })
     .await;
 }
@@ -1198,7 +1134,7 @@ async fn employee_candidate_contract_binds_current_actor_and_target_identity() {
         assert_eq!(updated.json()["assigneeDisplayName"], "Dual identity employee");
 
         // The same account retains all configured employee permissions and data
-        // grants in this fixture. The platform still rejects its CUSTOMER context.
+        // permissions in this fixture. The platform still rejects its CUSTOMER context.
         let mut customer_context = Scenario::allowed(f.identity);
         customer_context.member_type = "CUSTOMER";
         h.put("customer-context", customer_context);
@@ -1549,36 +1485,32 @@ async fn member_prevalidation_version_race_and_expiry_rollback() {
 
 #[tokio::test]
 #[ignore = "requires owned CI PostgreSQL"]
-async fn assignment_scope_does_not_expand_self_access() {
-    owned(|f|async move {
-        let h=Harness::new(&f).await;let child=Uuid::now_v7();let child_assignee=Uuid::now_v7();let other_owner=Identity{user:Uuid::now_v7(),..f.identity};
-        h.put("other-owner",Scenario::allowed(other_owner));h.add_member(f.identity,"Caller as assignee");
-        let assigned=h.request(Method::POST,"other-owner","/tickets",Some("not-owned"),json!({"title":"assigned but not owned","assigneeUserId":f.identity.user.to_string()})).await;assert_eq!(assigned.status,201);
-        let assigned_id=assigned.json()["id"].as_str().unwrap().to_owned();
-        let mut self_only=Scenario::allowed(f.identity);self_only.scope="SELF";self_only.ceiling=jids(&[f.identity.org,child]);h.put("writer",self_only.clone());
-        let list=h.get("writer","/tickets").await;assert_eq!(list.status,200);assert_eq!(list.json()["total"],0);
-        let export=h.get("writer","/tickets/export.csv").await;assert_eq!(export.status,200);assert_eq!(export.text().matches("\r\n").count(),1);
-        h.get("writer",&format!("/tickets/{assigned_id}")).await.error(404,"RESOURCE_NOT_FOUND");
-        h.request(Method::PATCH,"writer",&format!("/tickets/{assigned_id}"),None,json!({"version":1,"title":"assignee bypass"})).await.error(404,"RESOURCE_NOT_FOUND");
-        h.request(Method::DELETE,"writer",&format!("/tickets/{assigned_id}"),None,json!({"version":1})).await.error(404,"RESOURCE_NOT_FOUND");
-        let owned_child=Uuid::now_v7();
-        sqlx::query("INSERT INTO public.work_orders(id,number,tenant_id,organization_id,organization_name,owner_user_id,owner_display_name,title,assignee_user_id,assignee_display_name) VALUES($1,'HISTORIC-CHILD',$2,$3,'Child',$4,'Owner','Historical child record',$5,'Historic Child Assignee')")
-            .bind(owned_child).bind(f.identity.tenant).bind(child).bind(f.identity.user).bind(child_assignee).execute(&f.pool).await.unwrap();
-        let path=format!("/tickets/{owned_child}");let before=h.member_calls().len();
-        h.request(Method::PATCH,"writer",&path,None,json!({"version":1,"title":"same historical assignment","assigneeUserId":child_assignee.to_string()})).await.error(403,"DATA_DENIED");
-        assert_eq!(row(&f,&owned_child.to_string()).await["version"],1);assert_eq!(h.member_calls().len(),before,"same-ID selection obeys the organization scope before HTTP");
-        let ordinary=h.request(Method::PATCH,"writer",&path,None,json!({"version":1,"title":"ordinary owner edit"})).await;assert_eq!(ordinary.status,200);assert_eq!(ordinary.json()["assigneeDisplayName"],"Historic Child Assignee");
-        h.request(Method::PATCH,"writer",&path,None,json!({"version":2,"assigneeUserId":null})).await.error(403,"DATA_DENIED");
-        h.request(Method::PATCH,"writer",&path,None,json!({"version":2,"assigneeUserId":Uuid::now_v7().to_string()})).await.error(403,"DATA_DENIED");assert_eq!(h.member_calls().len(),before);
-        self_only.ceiling=jids(&[f.identity.org]);h.put("writer",self_only);
-        h.get("writer",&path).await.error(404,"RESOURCE_NOT_FOUND");
-        h.request(Method::PATCH,"writer",&path,None,json!({"version":2,"assigneeUserId":child_assignee.to_string()})).await.error(404,"RESOURCE_NOT_FOUND");
+async fn organization_boundary_applies_independently_of_owner() {
+    owned(|f| async move {
+        let h = Harness::new(&f).await;
+        let child = Uuid::now_v7();
+        let other_owner = Identity { user: Uuid::now_v7(), ..f.identity };
+        h.put("other-owner", Scenario::allowed(other_owner));
+        let created = h.request(Method::POST, "other-owner", "/tickets", Some("other-owned"), json!({"title":"other owner"})).await;
+        assert_eq!(created.status, 201);
+        let id = created.json()["id"].as_str().unwrap().to_owned();
+        let mut scenario = Scenario::allowed(f.identity);
+        scenario.ceiling = jids(&[f.identity.org, child]);
+        h.put("writer", scenario.clone());
+        assert_eq!(h.get("writer", &format!("/tickets/{id}")).await.status, 200);
+        let child_id = Uuid::now_v7();
+        sqlx::query("INSERT INTO public.work_orders(id,number,tenant_id,organization_id,organization_name,owner_user_id,owner_display_name,title) VALUES($1,'HISTORIC-CHILD',$2,$3,'Child',$4,'Owner','Historical child record')")
+            .bind(child_id).bind(f.identity.tenant).bind(child).bind(other_owner.user).execute(&f.pool).await.unwrap();
+        assert_eq!(h.get("writer", &format!("/tickets/{child_id}")).await.status, 200);
+        scenario.ceiling = jids(&[f.identity.org]);
+        h.put("writer", scenario);
+        h.get("writer", &format!("/tickets/{child_id}")).await.error(404, "RESOURCE_NOT_FOUND");
     }).await;
 }
 
 #[tokio::test]
 #[ignore = "requires owned CI PostgreSQL"]
-async fn current_grant_or_membership_revocation_next_request() {
+async fn current_permission_or_membership_revocation_next_request() {
     owned(|f| async move {
         let h = Harness::new(&f).await;
         let member = selected(f.identity, Uuid::now_v7(), f.identity.org);
@@ -1607,7 +1539,7 @@ async fn current_grant_or_membership_revocation_next_request() {
         .error(403, "OPERATION_DENIED");
         assert_eq!(h.member_calls().len(), before);
         let mut denied = Scenario::allowed(f.identity);
-        denied.grants.retain(|a| a != "update");
+        denied.permissions.retain(|p| p != "ticket:update");
         h.put("writer", denied);
         h.request(
             Method::PATCH,
@@ -1617,7 +1549,7 @@ async fn current_grant_or_membership_revocation_next_request() {
             json!({"version":1,"assigneeUserId":member.user.to_string()}),
         )
         .await
-        .error(403, "DATA_DENIED");
+        .error(403, "OPERATION_DENIED");
         assert_eq!(h.member_calls().len(), before);
         h.put("writer", Scenario::allowed(f.identity));
         h.state

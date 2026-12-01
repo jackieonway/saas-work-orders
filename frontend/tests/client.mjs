@@ -12,11 +12,7 @@ function props(extra = {}) {
     signal: new AbortController().signal, user: { id: '0199fe00-0000-7000-8000-000000000001' }, tenant: { id: '0199fe00-0000-7000-8000-000000000003' }, organization: { id: '0199fe00-0000-7000-8000-000000000004' },
     organizationScopeIds: ['0199fe00-0000-7000-8000-000000000004', '0199fe00-0000-7000-8000-000000000005'],
     permissions: ['ticket:read', 'ticket:create', 'ticket:update', 'ticket:delete', 'ticket:export', 'notification:publish'],
-    dataGrants: ['read', 'create', 'update', 'delete', 'export'].map((action) => grant('SELF', action)), ...extra }
-}
-function grant(scope = 'SELF', action = 'read', extra = {}) {
-  const organizationIds = scope === 'TENANT' ? [] : scope === 'ORG' ? ['0199fe00-0000-7000-8000-000000000004'] : ['0199fe00-0000-7000-8000-000000000004', '0199fe00-0000-7000-8000-000000000005']
-  return { resource: 'ticket', action, scope, subjectUserId: '0199fe00-0000-7000-8000-000000000001', tenantId: '0199fe00-0000-7000-8000-000000000003', organizationIds, ...extra }
+    ...extra }
 }
 const ticket = (extra = {}) => ({ id: '0199fe00-0000-7000-8000-000000000008', tenantId: '0199fe00-0000-7000-8000-000000000003', organizationId: '0199fe00-0000-7000-8000-000000000004', ownerUserId: '0199fe00-0000-7000-8000-000000000001', assigneeUserId: '0199fe00-0000-7000-8000-000000000002', ...extra })
 const serverTicket = (extra = {}) => ({ id: '11111111-1111-7111-8111-111111111111', number: 'WO-000001',
@@ -27,64 +23,52 @@ const serverTicket = (extra = {}) => ({ id: '11111111-1111-7111-8111-11111111111
 const publication = (extra = {}) => ({ publicationId: '55555555-5555-7555-8555-555555555555', recipientCount: 1,
   deliveryCount: 1, duplicate: false, createdAt: '2026-10-17T00:00:00Z', ...extra })
 
-test('SELF follows creator ownership and never assignee identity; missing functional/data authorization stays hidden', () => {
+test('ticket access uses action permission and tenant organization boundary', () => {
   assert.equal(canTicket(props(), 'read', ticket()), true)
-  assert.equal(canTicket(props(), 'read', ticket({ ownerUserId: '0199fe00-0000-7000-8000-000000000201', assigneeUserId: '0199fe00-0000-7000-8000-000000000001' })), false)
+  assert.equal(canTicket(props(), 'read', ticket({ ownerUserId: '0199fe00-0000-7000-8000-000000000201' })), true)
   assert.equal(canTicket(props({ permissions: [] }), 'read', ticket()), false)
-  assert.equal(canTicket(props({ dataGrants: [] }), 'read', ticket()), false)
   assert.equal(canTicket(props(), 'read', ticket({ tenantId: '0199fe00-0000-7000-8000-000000000202' })), false)
-  assert.equal(canTicket(props({ dataGrants: [grant('constructor')] }), 'create'), false)
 })
 
-test('ORG/ORG_SUBTREE/TENANT scopes and cross-organization assignment follow distinct bounds', () => {
-  const other = ticket({ organizationId: '0199fe00-0000-7000-8000-000000000005', ownerUserId: '0199fe00-0000-7000-8000-000000000201' })
-  assert.equal(canTicket(props({ dataGrants: [grant('ORG')] }), 'read', other), false)
-  assert.equal(canTicket(props({ dataGrants: [grant('ORG_SUBTREE')] }), 'read', other), true)
-  assert.equal(canTicket(props({ dataGrants: [grant('TENANT')] }), 'read', other), true)
-  const originalOwn = ticket({ organizationId: '0199fe00-0000-7000-8000-000000000005' })
-  assert.equal(canTicket(props(), 'update', originalOwn), true)
-  assert.equal(canAssign(props(), originalOwn), false)
-  assert.equal(canAssign(props({ dataGrants: [grant('ORG_SUBTREE', 'update')] }), originalOwn), true)
-  assert.equal(visibleScope(props()), 'SELF')
+test('organization ceiling limits reading and assignment', () => {
+  const child = ticket({ organizationId: '0199fe00-0000-7000-8000-000000000005' })
+  assert.equal(canTicket(props(), 'read', child), true)
+  assert.equal(canAssign(props(), child), true)
+  const current = props({ organizationScopeIds: ['0199fe00-0000-7000-8000-000000000004'] })
+  assert.equal(canTicket(current, 'read', child), false)
+  assert.equal(canAssign(current, child), false)
+  assert.equal(visibleScope(current), 'ORG')
 })
 
-test('child-context presentation denies owned ancestor and sibling tickets across every grant scope', () => {
-  for (const scope of ['SELF', 'ORG_SUBTREE', 'TENANT']) {
-    const dataGrants = ['read', 'update', 'delete'].map((action) => grant(scope, action,
-      { organizationIds: scope === 'TENANT' ? [] : ['0199fe00-0000-7000-8000-000000000004', '0199fe00-0000-7000-8000-000000000005', '0199fe00-0000-7000-8000-000000000006', '0199fe00-0000-7000-8000-000000000007'] }))
-    dataGrants.push(grant(scope, 'publish', { resource: 'notification',
-      organizationIds: scope === 'TENANT' ? [] : ['0199fe00-0000-7000-8000-000000000004', '0199fe00-0000-7000-8000-000000000005', '0199fe00-0000-7000-8000-000000000006', '0199fe00-0000-7000-8000-000000000007'] }))
-    const context = props({ dataGrants })
-    assert.equal(canTicket(context, 'read', ticket({ organizationId: '0199fe00-0000-7000-8000-000000000005' })), true)
-    for (const organizationId of ['0199fe00-0000-7000-8000-000000000006', '0199fe00-0000-7000-8000-000000000007']) {
-      const row = ticket({ organizationId, assigneeUserId: '0199fe00-0000-7000-8000-000000000001' })
-      for (const action of ['read', 'update', 'delete']) assert.equal(canTicket(context, action, row), false)
-      assert.equal(canAssign(context, row), false)
-      assert.equal(canRemind(context, row), false)
-    }
-    if (scope === 'TENANT') assert.equal(visibleScope(context), 'ORG_SUBTREE')
+test('organization ceiling rejects ancestor and sibling tickets', () => {
+  const context = props()
+  assert.equal(canTicket(context, 'read', ticket({ organizationId: '0199fe00-0000-7000-8000-000000000005' })), true)
+  for (const organizationId of ['0199fe00-0000-7000-8000-000000000006', '0199fe00-0000-7000-8000-000000000007']) {
+    const row = ticket({ organizationId, assigneeUserId: context.user.id })
+    for (const action of ['read', 'update', 'delete']) assert.equal(canTicket(context, action, row), false)
+    assert.equal(canAssign(context, row), false)
+    assert.equal(canRemind(context, row), false)
   }
+  assert.equal(visibleScope(context), 'ORG_SUBTREE')
 })
 
 test('legacy presentation context defaults to current organization and invalid ceilings expose no actions', () => {
-  const legacy = props({ organizationScopeIds: undefined, dataGrants: [grant('TENANT')] })
+  const legacy = props({ organizationScopeIds: undefined })
   assert.equal(canTicket(legacy, 'read', ticket()), true)
   assert.equal(canTicket(legacy, 'read', ticket({ organizationId: '0199fe00-0000-7000-8000-000000000005' })), false)
   assert.equal(visibleScope(legacy), 'ORG')
   for (const organizationScopeIds of [[], ['0199fe00-0000-7000-8000-000000000007'], ['0199fe00-0000-7000-8000-000000000004', null], '0199fe00-0000-7000-8000-000000000004']) {
     assert.equal(canTicket(props({ organizationScopeIds }), 'create'), false)
   }
-  const platformRoot = props({ organizationScopeIds: null, dataGrants: [grant('TENANT')] })
+  const platformRoot = props({ organizationScopeIds: null })
   assert.equal(canTicket(platformRoot, 'read', ticket({ organizationId: '0199fe00-0000-7000-8000-000000000007' })), true)
   assert.equal(visibleScope(platformRoot), 'TENANT')
 })
 
-test('manual reminder requires ticket read plus independent notification permission/grant for its receiver', () => {
-  assert.equal(canRemind(props(), ticket()), false)
-  const allowed = props({ dataGrants: [grant(), grant('ORG', 'publish', { resource: 'notification' })] })
-  assert.equal(canRemind(allowed, ticket()), true)
-  assert.equal(canRemind({ ...allowed, permissions: ['notification:publish'] }, ticket()), false)
-  assert.equal(canRemind({ ...allowed, dataGrants: [grant(), grant('SELF', 'publish', { resource: 'notification' })] }, ticket()), false)
+test('manual reminder requires ticket read and notification publish permissions', () => {
+  assert.equal(canRemind(props(), ticket()), true)
+  assert.equal(canRemind(props({ permissions: ['ticket:read'] }), ticket()), false)
+  assert.equal(canRemind(props({ permissions: ['notification:publish'] }), ticket()), false)
 })
 
 test('drafts validate Unicode length and route parsing keeps resource ids out of business inputs', () => {
@@ -177,7 +161,7 @@ test('theme and route updates retain pending business requests in the same autho
 
 test('same epoch and signal cannot hide changed authorization or an invalid replacement context', async () => {
   for (const change of [{ token: 'replacement' }, { expiresAt: new Date(Date.now() + 120000).toISOString() },
-    { tokenExpiresAt: new Date(Date.now() + 120000).toISOString() }, { dataGrants: [] }, { permissions: [] },
+    { tokenExpiresAt: new Date(Date.now() + 120000).toISOString() }, { permissions: [] },
     { deploymentVersion: 'v2', entryVersionId: 'new-release' }, { futureAuthorizationField: true }]) {
     const client = new WorkOrdersClient(), initial = props()
     client.update(initial)

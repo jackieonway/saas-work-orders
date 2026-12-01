@@ -174,9 +174,6 @@ struct Scenario {
     authorization_override: Option<Value>,
     identity: Identity,
     permissions: Vec<String>,
-    grants: Vec<String>,
-    scope: &'static str,
-    organization_ids: Vec<Uuid>,
     ceiling: Value,
     expires_at: Option<chrono::DateTime<Utc>>,
     organization_name: String,
@@ -193,9 +190,6 @@ impl Scenario {
             authorization_override: None,
             identity,
             permissions: actions.iter().map(|a| format!("ticket:{a}")).collect(),
-            grants: actions.iter().map(|a| (*a).to_owned()).collect(),
-            scope: "TENANT",
-            organization_ids: vec![],
             ceiling: Value::Null,
             expires_at: None,
             organization_name: "写入组织".into(),
@@ -240,11 +234,7 @@ impl Scenario {
             "tenant":{"id":self.identity.tenant.to_string()},
             "organization":{"id":self.identity.org.to_string(),"name":self.organization_name},
             "application":{"id":"33333333-3333-7333-8333-333333333333"},"organizationScopeIds":self.ceiling,
-            "permissions":self.permissions,"dataGrants":self.grants.iter().map(|action|json!({
-                "resource":"ticket","action":action,"tenantId":self.identity.tenant.to_string(),
-                "subjectUserId":self.identity.user.to_string(),"scope":self.scope,
-                "organizationIds":self.organization_ids.iter().map(Uuid::to_string).collect::<Vec<_>>()
-            })).collect::<Vec<_>>()})
+            "permissions":self.permissions})
     }
 }
 
@@ -776,7 +766,6 @@ async fn receipt_identity_domains_and_revocation() {
         assert_eq!(counter(&f, other_tenant).await, Some(1));
         let mut create_only = Scenario::allowed(f.identity);
         create_only.permissions = vec!["ticket:create".into()];
-        create_only.grants = vec!["create".into()];
         h.put("writer", create_only);
         let own_replay = h
             .request(
@@ -807,12 +796,6 @@ async fn receipt_identity_domains_and_revocation() {
         )
         .await
         .error(403, "OPERATION_DENIED");
-        let mut denied = Scenario::allowed(f.identity);
-        denied.grants.retain(|a| a != "create");
-        h.put("writer", denied);
-        h.request(Method::POST, "writer", "/tickets", Some("domain-key"), body)
-            .await
-            .error(403, "DATA_DENIED");
         assert_eq!(counts(&f).await, (4, 4));
         h.no_directory();
     })

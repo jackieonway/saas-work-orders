@@ -1,5 +1,6 @@
 //! The resource backend trusts the private principal, never public OAuth sub.
 use super::*;
+use std::collections::BTreeSet;
 use serde::Deserialize;
 
 const INTERNAL_ISSUER: &str = "urn:saas:platform:internal-capabilities";
@@ -296,12 +297,10 @@ fn machine(
     if ids.len() > 1000 || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
         return Err(ApiError::data_denied());
     }
-    let scope = match d.scope.as_str() {
-        "ORG" if organization.is_some_and(|org| ids == [org]) => Scope::Org,
-        "ORG_SUBTREE" if !ids.is_empty() && organization.is_some_and(|org| ids.contains(&org)) => {
-            Scope::OrgSubtree
-        }
-        "TENANT" if organization.is_none() && ids.is_empty() => Scope::Tenant,
+    let ceiling = match d.scope.as_str() {
+        "ORG" if organization.is_some_and(|org| ids == [org]) => Some(ids),
+        "ORG_SUBTREE" if organization.is_some_and(|org| ids.contains(&org)) => Some(ids),
+        "TENANT" if organization.is_none() && ids.is_empty() => None,
         _ => return Err(ApiError::data_denied()),
     };
     scopes(&reply.scope, required_scope)?;
@@ -319,9 +318,7 @@ fn machine(
             delegation_version: generation(&d.version)?,
             organization_id: organization,
         },
-        organization_ceiling: (scope != Scope::Tenant).then(|| ids.clone()),
-        scope,
-        grant_organization_ids: ids,
+        organization_ceiling: ceiling,
         action,
         expires_at,
         source_binding: String::new(),

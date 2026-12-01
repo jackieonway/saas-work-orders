@@ -17,7 +17,7 @@ function context() {
     signal: new AbortController().signal, expiresAt: new Date(Date.now() + 60000).toISOString(),
     tokenExpiresAt: new Date(Date.now() + 60000).toISOString(),
     user: { id: newId() }, tenant: { id: newId() }, organization: { id: newId() },
-    permissions: [], dataGrants: [] }
+    permissions: [] }
 }
 
 test('typed identity and resource inputs reject legacy, nil and non-RFC UUID variants before transport', async () => {
@@ -30,8 +30,7 @@ test('typed identity and resource inputs reject legacy, nil and non-RFC UUID var
     assert.equal(validUUID(id), false)
     for (const kind of ['user', 'tenant', 'organization']) assert.equal(validContext({ ...props, [kind]: { id } }), false)
     assert.equal(validContext({ ...props, organizationScopeIds: [props.organization.id, id] }), false)
-    const granted = { ...props, permissions: ['ticket:read'], organizationScopeIds: null, dataGrants: [{
-      resource: 'ticket', action: 'read', scope: 'TENANT', subjectUserId: props.user.id, tenantId: props.tenant.id, organizationIds: [] }] }
+    const granted = { ...props, permissions: ['ticket:read'], organizationScopeIds: null }
     const row = { id: newId(), tenantId: props.tenant.id, organizationId: props.organization.id, ownerUserId: props.user.id }
     for (const field of ['id', 'organizationId', 'ownerUserId', 'assigneeUserId']) assert.equal(canTicket(granted, 'read', { ...row, [field]: id }), false)
     for (const operation of [() => client.detail(id), () => client.updateTicket(id, { version: 1 }),

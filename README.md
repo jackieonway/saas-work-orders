@@ -16,7 +16,7 @@
 
 目录 `frontend/` 与 `backend/` 分别是独立构建上下文，不需要读取相邻平台或 SDK 源码仓库。`backend/manifests/` 提供应用登记与授权示例，`backend/migrations/` 保存业务库的不可变迁移。SDK、共享指标库与部署助手的固定摘要由 `backend/dependencies.lock.json` 记录。
 
-开发工具版本为 Node.js 24.22.1、npm 11.16.0、Rust 1.97.0。前端默认端口 3013，API 默认端口 3004，平台访问路由为 `/micro/work-orders`，业务 API 前缀为 `/work-orders-api`。平台、机密客户端、功能权限和数据授权需要事先准备，直接打开微应用静态入口不会生成登录身份。
+开发工具版本为 Node.js 24.22.1、npm 11.16.0、Rust 1.97.0。前端默认端口 3013，API 默认端口 3004，平台访问路由为 `/micro/work-orders`，业务 API 前缀为 `/work-orders-api`。平台、机密客户端、功能权限与组织范围需要事先准备，直接打开微应用静态入口不会生成登录身份。
 
 后端仅保留 Rust 运行与测试入口；旧 Node 服务、双迁移历史和兼容测试已移除。在 backend 执行 cargo test --locked --all-targets，数据库测试使用明确的任务自有 PostgreSQL。
 

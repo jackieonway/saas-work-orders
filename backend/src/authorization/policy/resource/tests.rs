@@ -19,7 +19,7 @@ fn user(now: i64) -> Value {
       "introspection":{"active":true,"scope":"tickets:approved-read","client_id":REF,"token_type":"Bearer","token_use":"access_token","iss":ISSUER,"aud":"work-orders","exp":now/1000+120,"sub":"pairwise-opaque-subject-with-no-platform-UUID"},
       "context":{"contractVersion":"1.0","appCode":"work-orders","contextVersion":"a".repeat(64),"expiresAt":end,
         "user":{"id":USER,"username":"reader"},"tenant":{"id":TENANT},"organization":{"id":ORG,"name":"Organization"},"application":{"id":APP},
-        "permissions":["ticket:read"],"dataGrants":[{"resource":"ticket","action":"read","tenantId":TENANT,"subjectUserId":USER,"scope":"ORG","organizationIds":[ORG]}]}})
+        "permissions":["ticket:read"]}})
 }
 
 fn parse(value: &Value, now: i64) -> Result<Authorized, ApiError> {
@@ -132,7 +132,7 @@ fn machine_has_no_person_and_only_current_explicit_non_self_scope() {
     tenant["delegation"]["organizationId"] = Value::Null;
     tenant["delegation"]["organizationIds"] = json!([]);
     let auth = parse(&tenant, now).unwrap();
-    assert_eq!(auth.scope(), Scope::Tenant);
+    assert_eq!(auth.organization_ceiling(), None);
     assert_eq!(auth.filter_organization(), None);
 }
 
@@ -153,7 +153,7 @@ fn original_authority_recheck_never_substitutes_a_changed_binding() {
 }
 
 #[test]
-fn external_reminder_requires_separate_scope_permission_and_data_grant() {
+fn external_reminder_requires_separate_scope_and_permission() {
     let now = now_millis();
     let mut value = user(now);
     value["introspection"]["scope"] =
@@ -162,13 +162,6 @@ fn external_reminder_requires_separate_scope_permission_and_data_grant() {
         .as_array_mut()
         .unwrap()
         .push(json!("notification:publish"));
-    value["context"]["dataGrants"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({
-            "resource":"notification","action":"publish","tenantId":TENANT,
-            "subjectUserId":USER,"scope":"ORG","organizationIds":[ORG]
-        }));
     let authorize = |wire: &Value, publish_scope| {
         validate_reminder_authorization(
             wire,
@@ -197,9 +190,6 @@ fn external_reminder_requires_separate_scope_permission_and_data_grant() {
             .code(),
         "OPERATION_DENIED"
     );
-    let mut wrong_subject = value;
-    wrong_subject["context"]["dataGrants"][1]["subjectUserId"] = json!(REF);
-    assert!(authorize(&wrong_subject, Some("work-orders:notification:publish")).is_err());
     assert_eq!(
         authorize(&machine(now), Some("work-orders:notification:publish"))
             .err()

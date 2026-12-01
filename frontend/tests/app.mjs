@@ -32,7 +32,6 @@ function context(epoch = 1, routePath = '/micro/work-orders', extra = {}) {
     signal: new AbortController().signal, user: { id: '30000000-0000-7000-8000-000000000001', displayName: '创建人' },
     tenant: { id: '10000000-0000-7000-8000-000000000001', name: '测试租户' }, organization: { id: '20000000-0000-7000-8000-000000000001', name: '测试组织' }, theme: 'light',
     permissions: actions.map((action) => 'ticket:' + action),
-    dataGrants: actions.map((action) => ({ resource: 'ticket', action, scope: 'SELF', subjectUserId: '30000000-0000-7000-8000-000000000001', tenantId: '10000000-0000-7000-8000-000000000001', organizationIds: ['20000000-0000-7000-8000-000000000001'] })),
     onNavigate() {}, onNotify() {}, ...extra }
 }
 
@@ -116,8 +115,7 @@ test('actual app unit: create navigation and direct entry use the separate creat
 test('actual app unit: legacy new URL remains a read and never opens a creation editor', async t => {
   const app = harness(); t.after(() => app.unmount())
   app.enqueue('GET', '/tickets/new', deny(400))
-  const initial = context(1, '/micro/work-orders/tickets/new', { permissions: ['ticket:read'],
-    dataGrants: context().dataGrants.filter(grant => grant.action === 'read') })
+  const initial = context(1, '/micro/work-orders/tickets/new', { permissions: ['ticket:read'] })
   await app.mount(initial)
   assert.equal(app.state.editor, null)
   assert.equal(app.state.mode, 'detail')
@@ -174,7 +172,7 @@ test('actual app unit: a display update cannot clear a server denial or resubmit
 test('actual app unit: removing read authorization clears sensitive editor snapshots despite an unchanged context hash', async t => {
   const app = harness(), initial = context(); t.after(() => app.unmount())
   await app.mount(initial); await app.click('open-ticket'); await app.click('edit-ticket')
-  await app.update({ ...initial, permissions: ['ticket:update'], dataGrants: initial.dataGrants.filter(grant => grant.action === 'update') })
+  await app.update({ ...initial, permissions: ['ticket:update'] })
   assert.equal(app.state.detail, null)
   assert.equal(app.state.editor, null)
   assert.equal(app.state.assignees.length, 0)
@@ -355,8 +353,7 @@ test('actual app unit: organization switches cancel old creation and isolate its
   await app.mount(original); await app.click('create-ticket'); app.input('ticket-title', '组织甲的创建')
   app.enqueue('POST', '/tickets', pending.promise); await app.submit()
   const first = app.requests.find(request => request.method === 'POST')
-  const other = context(2, '/micro/work-orders/ticket-create', { organization: { id: '20000000-0000-7000-8000-000000000002', name: '组织乙' },
-    dataGrants: original.dataGrants.map(grant => ({ ...grant, organizationIds: ['20000000-0000-7000-8000-000000000002'] })) })
+  const other = context(2, '/micro/work-orders/ticket-create', { organization: { id: '20000000-0000-7000-8000-000000000002', name: '组织乙' } })
   await app.update(other)
   assert.equal(first.signal.aborted, true)
   assert.equal(app.node('ticket-title').props.value, '')
@@ -374,7 +371,6 @@ for (const code of ['REMINDER_PREPARATION_UNKNOWN', 'REMINDER_RESULT_UNKNOWN']) 
   test('actual app unit: ' + code + ' keeps the original key for explicit recovery without changing ticket version', async t => {
     const app = harness(), initial = context(1, '/micro/work-orders/tickets/00000000-0000-7000-8000-000000000001'); t.after(() => app.unmount())
     initial.permissions.push('notification:publish')
-    initial.dataGrants.push({ resource: 'notification', action: 'publish', scope: 'ORG', subjectUserId: '30000000-0000-7000-8000-000000000001', tenantId: '10000000-0000-7000-8000-000000000001', organizationIds: ['20000000-0000-7000-8000-000000000001'] })
     await app.mount(initial)
     app.enqueue('POST', '/tickets/00000000-0000-7000-8000-000000000001/remind', reply(503, { code, message: '结果未知' }))
     await app.click('remind-ticket')
@@ -446,13 +442,13 @@ test('actual app unit: an unknown deletion blocks a second delete until a curren
 
 test('actual app unit: creation-only entry does not expose read routes or export and read-only detail cannot create', async t => {
   const createProps = context(1, '/micro/work-orders/ticket-create')
-  createProps.permissions = ['ticket:create']; createProps.dataGrants = createProps.dataGrants.filter(grant => grant.action === 'create')
+  createProps.permissions = ['ticket:create']
   const create = harness(); t.after(() => create.unmount()); await create.mount(createProps)
   assert.equal(create.state.editor.kind, 'create')
   assert.equal(create.nodes('ticket-row').length, 0); assert.equal(create.nodes('export-tickets').length, 0)
   assert.equal(create.requests.some(request => request.url.pathname.includes('/tickets')), false)
   const readProps = context(1, '/micro/work-orders/tickets/00000000-0000-7000-8000-000000000001')
-  readProps.permissions = ['ticket:read']; readProps.dataGrants = readProps.dataGrants.filter(grant => grant.action === 'read')
+  readProps.permissions = ['ticket:read']
   const read = harness(); t.after(() => read.unmount()); await read.mount(readProps)
   assert.equal(read.state.detail.id, '00000000-0000-7000-8000-000000000001'); assert.equal(read.nodes('create-ticket').length, 0)
   assert.equal(read.nodes('edit-ticket').length, 0); assert.equal(read.nodes('remind-ticket').length, 0)
@@ -462,7 +458,6 @@ test('actual app unit: creation-only entry does not expose read routes or export
 test('actual app unit: a forbidden reminder recovery survives renewal and still uses the original event', async t => {
   const app = harness(), initial = context(1, '/micro/work-orders/tickets/00000000-0000-7000-8000-000000000001'); t.after(() => app.unmount())
   initial.permissions.push('notification:publish')
-  initial.dataGrants.push({ resource: 'notification', action: 'publish', scope: 'ORG', subjectUserId: '30000000-0000-7000-8000-000000000001', tenantId: '10000000-0000-7000-8000-000000000001', organizationIds: ['20000000-0000-7000-8000-000000000001'] })
   await app.mount(initial)
   app.enqueue('POST', '/tickets/00000000-0000-7000-8000-000000000001/remind', reply(503, { code: 'REMINDER_RESULT_UNKNOWN' })); await app.click('remind-ticket')
   app.enqueue('POST', '/tickets/00000000-0000-7000-8000-000000000001/remind', deny(403)); await app.click('remind-ticket')
@@ -524,7 +519,6 @@ test('actual app unit: malformed creation success cannot settle a potentially co
 test('actual app unit: malformed reminder success retains its event and requires an explicit same key recovery', async t => {
   const app = harness(), initial = context(1, '/micro/work-orders/tickets/00000000-0000-7000-8000-000000000001'); t.after(() => app.unmount())
   initial.permissions.push('notification:publish')
-  initial.dataGrants.push({ resource: 'notification', action: 'publish', scope: 'ORG', subjectUserId: '30000000-0000-7000-8000-000000000001', tenantId: '10000000-0000-7000-8000-000000000001', organizationIds: ['20000000-0000-7000-8000-000000000001'] })
   await app.mount(initial)
   app.enqueue('POST', '/tickets/00000000-0000-7000-8000-000000000001/remind', reply(200, {})); await app.click('remind-ticket')
   assert.equal(app.state.reminders.size, 1)

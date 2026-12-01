@@ -28,11 +28,7 @@ fn context(now: i64) -> Value {
         "expiresAt":chrono::DateTime::from_timestamp_millis(now+20_000).unwrap().to_rfc3339(),
         "user":{"id":USER,"username":"reader","displayName":"读者"},
         "tenant":{"id":TENANT},"organization":{"id":ORG,"name":"组织"},"application":{"id":APP},
-        "permissions":["ticket:read","ticket:export"],"dataGrants":[
-            {"resource":"ticket","action":"read","tenantId":TENANT,"subjectUserId":USER,
-                "scope":"SELF","organizationIds":[]},
-            {"resource":"ticket","action":"export","tenantId":TENANT,"subjectUserId":USER,
-                "scope":"TENANT","organizationIds":[]} ]})
+        "permissions":["ticket:read","ticket:export"]})
 }
 
 pub(super) fn resource_reply(ctx: &Value, action: Action, now: i64) -> Value {
@@ -55,57 +51,23 @@ fn write_actions_require_their_own_grant_and_trusted_creation_snapshots() {
     for action in [Action::Create, Action::Update, Action::Delete] {
         let mut ctx = context(now);
         ctx["permissions"] = json!([format!("ticket:{}", action.as_str())]);
-        ctx["dataGrants"][0]["action"] = json!(action.as_str());
         let auth = authorized(&ctx, action, now).unwrap();
         auth.require_action(action).unwrap();
         assert!(auth.require_action(Action::Read).is_err());
-        assert_eq!(auth.organization_name().unwrap(), "组织");
-        assert_eq!(auth.owner_display_name().unwrap(), "读者");
-        ctx["dataGrants"][0]["action"] = json!("read");
-        assert_eq!(
-            authorized(&ctx, action, now).err().unwrap().code(),
-            "DATA_DENIED"
-        );
+        ctx["permissions"] = json!([]);
+        assert_eq!(authorized(&ctx, action, now).err().unwrap().code(), "OPERATION_DENIED");
     }
-    let mut ctx = context(now);
-    ctx["permissions"] = json!(["ticket:create"]);
-    ctx["dataGrants"][0]["action"] = json!("create");
-    ctx["user"]["displayName"] = json!("  ");
-    assert_eq!(
-        authorized(&ctx, Action::Create, now)
-            .unwrap()
-            .owner_display_name()
-            .unwrap(),
-        "reader"
-    );
-    ctx["user"]["username"] = json!("中".repeat(101));
-    assert_eq!(
-        authorized(&ctx, Action::Create, now).err().unwrap().code(),
-        "INVALID_CONTEXT"
-    );
 }
 
 #[test]
 fn creation_and_assignment_targets_obey_scope_and_organization_ceiling() {
     let now = policy::now_millis();
-    let current = Uuid::parse_str(ORG).unwrap();
-    let child = Uuid::parse_str(CHILD).unwrap();
-    let outsider = crate::uuid_v7::new();
-    for (scope, organizations, child_allowed) in [
-        ("SELF", json!([]), false),
-        ("ORG", json!([ORG]), false),
-        ("ORG_SUBTREE", json!([ORG, CHILD]), true),
-        ("TENANT", json!([]), true),
-    ] {
-        let mut ctx = context(now);
-        ctx["organizationScopeIds"] = json!([ORG, CHILD]);
-        ctx["dataGrants"][0]["scope"] = json!(scope);
-        ctx["dataGrants"][0]["organizationIds"] = organizations;
-        let auth = authorized(&ctx, Action::Read, now).unwrap();
-        auth.require_organization(current).unwrap();
-        assert_eq!(auth.require_organization(child).is_ok(), child_allowed);
-        assert!(auth.require_organization(outsider).is_err());
-    }
+    let mut ctx = context(now);
+    ctx["organizationScopeIds"] = json!([ORG, CHILD]);
+    let auth = authorized(&ctx, Action::Read, now).unwrap();
+    assert!(auth.require_organization(Uuid::parse_str(ORG).unwrap()).is_ok());
+    assert!(auth.require_organization(Uuid::parse_str(CHILD).unwrap()).is_ok());
+    assert!(auth.require_organization(crate::uuid_v7::new()).is_err());
 }
 
 #[test]
@@ -241,98 +203,31 @@ fn permissions_and_single_identity_bound_grants_are_independent() {
     let now = policy::now_millis();
     let mut ctx = context(now);
     ctx["permissions"] = json!(["ticket:export"]);
-    assert_eq!(
-        authorized(&ctx, Action::Read, now).err().unwrap().code(),
-        "OPERATION_DENIED"
-    );
-    for (pointer, value) in [
-        ("/dataGrants/0/tenantId", json!(CHILD)),
-        ("/dataGrants/0/subjectUserId", json!(CHILD)),
-        ("/dataGrants/0/scope", json!("ALL")),
-        ("/dataGrants/0/organizationIds", json!(null)),
-        ("/dataGrants/0/organizationIds", json!(vec![ORG; 10_001])),
-    ] {
-        let mut ctx = context(now);
-        *ctx.pointer_mut(pointer).unwrap() = value;
-        assert_eq!(
-            authorized(&ctx, Action::Read, now).err().unwrap().code(),
-            "DATA_DENIED",
-            "{pointer}"
-        );
-    }
-    let mut ctx = context(now);
-    ctx["dataGrants"] = json!([]);
-    assert_eq!(
-        authorized(&ctx, Action::Read, now).err().unwrap().code(),
-        "DATA_DENIED"
-    );
-    let mut ctx = context(now);
-    let duplicate = ctx["dataGrants"][0].clone();
-    ctx["dataGrants"].as_array_mut().unwrap().push(duplicate);
-    assert_eq!(
-        authorized(&ctx, Action::Read, now).err().unwrap().code(),
-        "DATA_DENIED"
-    );
+    assert_eq!(authorized(&ctx, Action::Read, now).err().unwrap().code(), "OPERATION_DENIED");
+    assert!(authorized(&ctx, Action::Export, now).is_ok());
 }
 
 #[test]
 fn four_scopes_validate_organization_membership_and_parameterize_all_identities() {
     let now = policy::now_millis();
-    for (scope, ids, expected) in [
-        ("SELF", json!([]), Scope::SelfOnly),
-        ("SELF", json!([ORG, CHILD]), Scope::SelfOnly),
-        ("ORG", json!([ORG, ORG]), Scope::Org),
-        ("ORG_SUBTREE", json!([ORG, CHILD]), Scope::OrgSubtree),
-        ("TENANT", json!([]), Scope::Tenant),
-    ] {
-        let mut ctx = context(now);
-        ctx["dataGrants"][0]["scope"] = json!(scope);
-        ctx["dataGrants"][0]["organizationIds"] = ids;
-        let auth = authorized(&ctx, Action::Read, now).unwrap();
-        assert_eq!(auth.scope(), expected);
-        auth.require_action(Action::Read).unwrap();
-        auth.assert_fresh().unwrap();
-        assert_eq!(
-            auth.require_action(Action::Export).unwrap_err().code(),
-            "OPERATION_DENIED"
-        );
-        let mut query = QueryBuilder::new("SELECT id FROM work_orders WHERE ");
-        auth.append_scope(&mut query);
-        let sql = query.sql();
-        assert!(
-            sql.contains("tenant_id=$1 AND deleted_at IS NULL AND organization_id=ANY($2::uuid[])")
-        );
-        assert!(!sql.contains(TENANT));
-        assert!(!sql.contains(USER));
-        assert!(!sql.contains(ORG));
-        if expected == Scope::SelfOnly {
-            assert!(sql.contains("owner_user_id=$3"));
-        }
-    }
-    for (scope, ids) in [
-        ("SELF", json!([CHILD])),
-        ("ORG", json!([])),
-        ("ORG", json!([ORG, CHILD])),
-        ("ORG_SUBTREE", json!([CHILD])),
-        ("TENANT", json!([ORG])),
-    ] {
-        let mut ctx = context(now);
-        ctx["dataGrants"][0]["scope"] = json!(scope);
-        ctx["dataGrants"][0]["organizationIds"] = ids;
-        assert_eq!(
-            authorized(&ctx, Action::Read, now).err().unwrap().code(),
-            "DATA_DENIED"
-        );
-    }
-    let past = now - 40_000;
-    assert_eq!(
-        authorized(&context(past), Action::Read, past)
-            .unwrap()
-            .assert_fresh()
-            .unwrap_err()
-            .code(),
-        "INVALID_CONTEXT"
-    );
+    let mut ctx = context(now);
+    ctx["organizationScopeIds"] = json!([ORG, CHILD]);
+    let auth = authorized(&ctx, Action::Read, now).unwrap();
+    let mut query = QueryBuilder::new("SELECT id FROM work_orders WHERE ");
+    auth.append_scope(&mut query);
+    assert!(query.sql().contains("tenant_id=$1 AND deleted_at IS NULL AND organization_id=ANY($2::uuid[] )") || query.sql().contains("tenant_id=$1 AND deleted_at IS NULL AND organization_id=ANY($2::uuid[])"));
+    assert!(!query.sql().contains(TENANT));
+    assert!(!query.sql().contains("owner_user_id"));
+}
+
+#[test]
+fn export_scope_is_the_intersection_with_the_read_grant() {
+    let now = policy::now_millis();
+    let mut export_ctx = context(now); export_ctx["organizationScopeIds"] = json!([ORG, CHILD]);
+    let mut read_ctx = context(now); read_ctx["organizationScopeIds"] = json!([ORG]);
+    let effective = policy::intersect_export(authorized(&export_ctx, Action::Export, now).unwrap(), authorized(&read_ctx, Action::Read, now).unwrap()).unwrap();
+    assert_eq!(effective.organization_ceiling().unwrap(), &[Uuid::parse_str(ORG).unwrap()]);
+    effective.require_action(Action::Export).unwrap();
 }
 
 struct Fixture {

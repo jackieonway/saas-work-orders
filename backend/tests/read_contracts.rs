@@ -180,6 +180,7 @@ enum Mode {
 struct Scenario {
     principal: Value,
     authorization_override: Option<Value>,
+    read_authorization_override: Option<Value>,
     intro: Value,
     context: Value,
     intro_status: StatusCode,
@@ -190,6 +191,11 @@ struct Scenario {
 
 impl Scenario {
     fn authorization(&self, action: &str) -> Value {
+        if action == "read" {
+            if let Some(value) = &self.read_authorization_override {
+                return value.clone();
+            }
+        }
         if let Some(value) = &self.authorization_override {
             return value.clone();
         }
@@ -421,21 +427,18 @@ impl Harness {
         &self,
         f: &Fixture,
         token: &str,
-        scope: &str,
-        organizations: Vec<Uuid>,
+        _scope: &str,
+        _organizations: Vec<Uuid>,
         ceiling: Value,
     ) -> Scenario {
         let expires: String = sqlx::query_scalar("SELECT to_char((clock_timestamp()+interval '25 seconds') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')")
             .fetch_one(&f.pool).await.expect("fresh platform fixture expiry");
-        let grant = |action| {
-            json!({"resource":"ticket","action":action,"tenantId":f.tenant.to_string(),
-            "subjectUserId":f.user.to_string(),"scope":scope,"organizationIds":organizations.iter().map(Uuid::to_string).collect::<Vec<_>>()})
-        };
         let scenario = Scenario {
             principal: json!({"userId":f.user.to_string(),"membershipId":"77777777-7777-7777-8777-777777777777",
                 "memberType":"EMPLOYEE","identityVersion":"1","accountVersion":"1",
                 "tenantId":f.tenant.to_string(),"organizationId":f.org.to_string()}),
             authorization_override: None,
+            read_authorization_override: None,
             intro: json!({"active":true,"aud":"work-orders","sub":"opaque-pairwise-subject-without-uuid",
                 "exp":SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()+120,"token_type":"Bearer",
                 "token_use":"access_token","iss":"https://auth.saas.test","scope":"work-orders:read work-orders:export",
@@ -444,7 +447,7 @@ impl Harness {
                 "user":{"id":f.user.to_string(),"username":"fixture","displayName":"测试用户"},
                 "tenant":{"id":f.tenant.to_string()},"organization":{"id":f.org.to_string(),"name":"测试组织"},
                 "application":{"id":Uuid::now_v7().to_string()},"organizationScopeIds":ceiling,
-                "permissions":["ticket:read","ticket:export"],"dataGrants":[grant("read"),grant("export")]}),
+                "permissions":["ticket:read","ticket:export"]}),
             intro_status: StatusCode::OK,
             context_status: StatusCode::OK,
             intro_mode: Mode::Json,
@@ -567,28 +570,13 @@ fn csv(reply: &Reply) -> Vec<Vec<String>> {
 
 #[tokio::test]
 #[ignore = "requires owned CI PostgreSQL"]
-async fn scope_all_four_and_organization_ceiling() {
+async fn organization_ceiling_filters_all_read_surfaces() {
     owned(|f| async move {
         let h = Harness::new(&f).await;
         let cases = [
-            ("SELF", vec![], Value::Null, vec![0, 2, 4, 5]),
-            ("SELF", vec![], jids(&[f.org, f.child]), vec![0, 2]),
-            ("SELF", vec![f.org], Value::Null, vec![0]),
-            ("ORG", vec![f.org], Value::Null, vec![0, 1]),
-            (
-                "ORG_SUBTREE",
-                vec![f.org, f.child],
-                Value::Null,
-                vec![0, 1, 2, 3],
-            ),
-            (
-                "ORG_SUBTREE",
-                vec![f.org, f.child],
-                jids(&[f.org]),
-                vec![0, 1],
-            ),
             ("TENANT", vec![], Value::Null, vec![0, 1, 2, 3, 4, 5]),
-            ("TENANT", vec![], jids(&[f.org, f.child]), vec![0, 1, 2, 3]),
+            ("ORG", vec![], jids(&[f.org]), vec![0, 1]),
+            ("ORG_SUBTREE", vec![], jids(&[f.org, f.child]), vec![0, 1, 2, 3]),
         ];
         for (index, (scope, orgs, ceiling, wanted)) in cases.into_iter().enumerate() {
             let token = format!("scope-{index}");
@@ -626,6 +614,45 @@ async fn scope_all_four_and_organization_ceiling() {
         assert_eq!(
             ids(&h.request(Some("old-context"), "/tickets").await.json()),
             expected(&f, &[0, 1])
+        );
+        h.assert_wire();
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires owned CI PostgreSQL"]
+async fn export_scope_cannot_exceed_the_read_scope() {
+    owned(|f| async move {
+        let h = Harness::new(&f).await;
+        let mut scenario = h
+            .scenario(
+                &f,
+                "export-read-intersection",
+                "TENANT",
+                vec![],
+                Value::Null,
+            )
+            .await;
+        let mut read = scenario.authorization("read");
+        read["context"]["organizationScopeIds"] = jids(&[f.org]);
+        scenario.read_authorization_override = Some(read);
+        h.put("export-read-intersection", scenario);
+
+        let list = h
+            .request(Some("export-read-intersection"), "/tickets?size=100")
+            .await;
+        assert_eq!(list.status, 200, "{}", list.text());
+        assert_eq!(ids(&list.json()), expected(&f, &[0, 1]));
+        let export = csv(&h
+            .request(Some("export-read-intersection"), "/tickets/export.csv")
+            .await);
+        let numbers: BTreeSet<_> = export[1..].iter().map(|row| row[0].clone()).collect();
+        assert_eq!(
+            numbers,
+            ["WO-000000".to_string(), "WO-000001".to_string()]
+                .into_iter()
+                .collect()
         );
         h.assert_wire();
     })
@@ -680,7 +707,7 @@ async fn tenant_and_hierarchy_invisibility() {
 
 #[tokio::test]
 #[ignore = "requires owned CI PostgreSQL"]
-async fn grant_and_permission_denials() {
+async fn permission_denials() {
     owned(|f| async move {
         let h = Harness::new(&f).await;
         let base = h.scenario(&f, "base", "TENANT", vec![], Value::Null).await;
@@ -688,49 +715,11 @@ async fn grant_and_permission_denials() {
         let mut s = base.clone();
         s.context["permissions"] = json!([]);
         cases.push((s, "OPERATION_DENIED"));
-        let mut s = base.clone();
-        s.context["dataGrants"] = json!([]);
-        cases.push((s, "DATA_DENIED"));
-        let mut s = base.clone();
-        s.context["dataGrants"][0]["tenantId"] = json!(f.other_tenant.to_string());
-        cases.push((s, "DATA_DENIED"));
-        let mut s = base.clone();
-        s.context["dataGrants"][0]["subjectUserId"] = json!(f.other_user.to_string());
-        cases.push((s, "DATA_DENIED"));
-        let mut s = base.clone();
-        s.context["dataGrants"][0]["scope"] = json!("ALL");
-        cases.push((s, "DATA_DENIED"));
-        let mut s = base.clone();
-        s.context["dataGrants"][0]["organizationIds"] = jids(&[f.org]);
-        cases.push((s, "DATA_DENIED"));
-        let mut s = base.clone();
-        s.context["dataGrants"]
-            .as_array_mut()
-            .unwrap()
-            .push(base.context["dataGrants"][0].clone());
-        cases.push((s, "DATA_DENIED"));
-        let mut s = base.clone();
-        s.context["dataGrants"][0]["scope"] = json!("ORG");
-        s.context["dataGrants"][0]["organizationIds"] = jids(&[f.peer]);
-        cases.push((s, "DATA_DENIED"));
-        let mut s = base.clone();
-        s.context["dataGrants"][0]["scope"] = json!("ORG_SUBTREE");
-        s.context["dataGrants"][0]["organizationIds"] = jids(&[f.child]);
-        cases.push((s, "DATA_DENIED"));
         for (i, (scenario, code)) in cases.into_iter().enumerate() {
             let token = format!("deny-{i}");
             h.put(&token, scenario);
             h.request(Some(&token), "/tickets").await.error(403, code);
         }
-        let mut no_export_grant = base.clone();
-        no_export_grant.context["dataGrants"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|grant| grant["action"] == "read");
-        h.put("no-export-grant", no_export_grant);
-        h.request(Some("no-export-grant"), "/tickets/export.csv")
-            .await
-            .error(403, "DATA_DENIED");
         let mut s = base;
         s.context["permissions"] = json!(["ticket:read"]);
         h.put("no-export", s);
@@ -1364,6 +1353,14 @@ async fn canonical_machine_read_export_respect_only_explicit_delegation() {
                         && proof.get("sub").is_none()
                 );
                 scenario.authorization_override = Some(proof);
+                scenario.read_authorization_override = Some(machine_authorization(
+                    f.tenant,
+                    &organizations,
+                    scope,
+                    "read",
+                    application,
+                    expiry,
+                ));
                 h.put("machine", scenario);
                 let reply = h
                     .request(
@@ -1429,6 +1426,46 @@ async fn canonical_machine_read_export_respect_only_explicit_delegation() {
             h.put(label, scenario);
             h.request(Some(label), "/tickets").await.error(status, code);
         }
+        h.assert_wire();
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires owned CI PostgreSQL"]
+async fn machine_export_scope_intersects_the_online_read_delegation() {
+    owned(|f| async move {
+        let h = Harness::new(&f).await;
+        let base = h
+            .scenario(&f, "machine-intersection", "TENANT", vec![], Value::Null)
+            .await;
+        let application = base.context["application"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let expiry = base.context["expiresAt"].as_str().unwrap().to_owned();
+        let mut scenario = base;
+        scenario.authorization_override = Some(machine_authorization(
+            f.tenant,
+            &[],
+            "TENANT",
+            "export",
+            &application,
+            &expiry,
+        ));
+        scenario.read_authorization_override = Some(machine_authorization(
+            f.tenant,
+            &[f.org],
+            "ORG",
+            "read",
+            &application,
+            &expiry,
+        ));
+        h.put("machine-intersection", scenario);
+        let export = csv(&h
+            .request(Some("machine-intersection"), "/tickets/export.csv")
+            .await);
+        assert_eq!(export.len() - 1, 2);
         h.assert_wire();
     })
     .await;

@@ -161,7 +161,7 @@ impl ApiError {
     }
 
     pub(crate) const fn data_denied() -> Self {
-        Self::new(403, "DATA_DENIED", "缺少有效的独立数据授权")
+        Self::new(403, "DATA_DENIED", "缺少有效的资源授权")
     }
 
     pub(crate) const fn platform_unavailable() -> Self {

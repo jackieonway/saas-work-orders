@@ -6,7 +6,7 @@ const context = (extra = {}) => ({ contractVersion: '2.0', appCode: 'work-orders
   contextVersion: 'one', contextEpoch: 1, token: 'must-not-be-stored', expiresAt: new Date(Date.now() + 60_000).toISOString(),
   tokenExpiresAt: new Date(Date.now() + 60_000).toISOString(), signal: new AbortController().signal,
   tenant: { id: '0199fe00-0000-7000-8000-000000000102' }, organization: { id: '0199fe00-0000-7000-8000-000000000103' }, user: { id: '0199fe00-0000-7000-8000-000000000101' },
-  permissions: ['ticket:create'], dataGrants: [], ...extra })
+  permissions: ['ticket:create'], ...extra })
 const store = () => new IntentStore({ id: () => '0199fe00-0000-7000-8000-000000000105' })
 
 test('creation captures immutable exact DTO and key before transport, and retains both until explicit settlement', () => {

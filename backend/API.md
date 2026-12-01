@@ -4,13 +4,13 @@
 
 ## 身份、请求与响应约束
 
-受保护请求使用单个 `Authorization: Bearer <当前应用token>`，应用身份固定为 `work-orders`。不通过 Cookie、前端传入的租户 ID 或客户端显示名称获得业务身份。后端每次重新验证平台 token 与授权上下文，校验应用、用户、租户、组织、功能权限、资源动作数据授权和有效期限。
+受保护请求使用单个 `Authorization: Bearer <当前应用token>`，应用身份固定为 `work-orders`。不通过 Cookie、前端传入的租户 ID 或客户端显示名称获得业务身份。后端每次重新验证平台 token 与授权上下文，校验应用、用户、租户、组织、功能权限、资源动作和有效期限。
 
 API 接受平台签发的内部 `app_session` 或 canonical OAuth `access_token`，统一通过私有 `resource-authorization/1` 验证。外部 issuer 必须等于 `PLATFORM_IDENTITY_ISSUER`，资源／audience 必须为 `work-orders`，当前 `ticket:action` 必须有 `PLATFORM_RESOURCE_SCOPE_BINDINGS` 的准确已审核 scope；内部凭据仅使用固定内部 issuer 与 `app:access`。ID Token、refresh token、错误 audience／token_use、缺失 scope 映射不产生业务权限。公开 `sub` 保持 opaque；人员 UUID 与原 account/member 版本来自经验证的私有 `principal`。
 
 MACHINE 使用独立委托，只能在明确批准的 `ORG`／`ORG_SUBTREE`／`TENANT` 数据范围内读取或导出，不拥有人员 `SELF` 语义。创建、处理、删除、人员目录和提醒均拒绝 MACHINE，不生成伪造用户／成员。USER 必须为当前有效 EMPLOYEE。
 
-数据查询与写入始终受租户硬边界、组织上限和动作授权交集限制。`SELF` 按创建人 `ownerUserId` 判断，处理人 `assigneeUserId` 不扩大范围；`ORG`、`ORG_SUBTREE`、`TENANT` 仍受组织上限约束。未知/越界资源按可见性返回 404，不泄露其他租户工单是否存在。
+数据查询与写入始终受租户硬边界、组织上限和动作权限约束。机器客户端还受显式委派范围约束。未知/越界资源按可见性返回 404，不泄露其他租户工单是否存在。
 
 JSON 字段采用 camelCase，正文为 UTF-8 JSON 对象，写入 `Content-Type` 为 `application/json`，上限 64 KiB。未知字段、重复字段和无效类型拒绝；调用者不能填写 `tenantId`、`ownerUserId`、组织/人员显示快照等权威字段。除列表、导出和成员查询外，详情与写入接口不接受查询参数。
 
@@ -28,13 +28,13 @@ qiankun 运行在平台页面中，浏览器 API 请求来源为平台的精确 
 | --- | --- | --- |
 | `GET /health/live` | 进程存活 | 无业务身份 |
 | `GET /health/ready`、`GET /health` | 独立业务库、迁移与 schema 就绪 | 无业务身份 |
-| `GET /tickets` | 分页工单 | `ticket:read` + ticket/read 数据授权 |
-| `GET /tickets/export.csv` | 相同范围的 CSV | `ticket:export` + ticket/export 数据授权 |
-| `GET /tickets/{id}` | 工单详情 | `ticket:read` + ticket/read 数据授权 |
-| `POST /tickets` | 幂等创建，成功 201 | `ticket:create` + ticket/create 数据授权 |
-| `PATCH /tickets/{id}` | 乐观版本更新，成功 200 | `ticket:update` + ticket/update 数据授权 |
-| `DELETE /tickets/{id}` | 乐观版本软删除，成功 `{ "ok": true }` | `ticket:delete` + ticket/delete 数据授权 |
-| `GET /assignees` | 当前用途的受控成员目录 | 对应 create/update 功能和数据范围 |
+| `GET /tickets` | 分页工单 | `ticket:read` |
+| `GET /tickets/export.csv` | 相同范围的 CSV | `ticket:export` 与 `ticket:read`，取组织边界交集 |
+| `GET /tickets/{id}` | 工单详情 | `ticket:read` |
+| `POST /tickets` | 幂等创建，成功 201 | `ticket:create` |
+| `PATCH /tickets/{id}` | 乐观版本更新，成功 200 | `ticket:update` |
+| `DELETE /tickets/{id}` | 乐观版本软删除，成功 `{ "ok": true }` | `ticket:delete` |
+| `GET /assignees` | 当前用途的受控成员目录 | 对应 create/update 功能权限与组织上限 |
 | `POST /tickets/{id}/remind` | 固定事件的通知发布回执 | ticket/read 与 notification/publish 两组授权 |
 | `GET /internal/metrics` | 显式启用后的私有指标 | 独立指标 token |
 
@@ -88,6 +88,6 @@ CSV 支持相同筛选，拒绝 `page`/`size`，最多 1000 条，超限返回 4
 
 ## 错误与运行边界
 
-401 `INVALID_APP_TOKEN` / `INVALID_CONTEXT` 要求停止当前身份请求并等待平台刷新；403 `OPERATION_DENIED` / 数据授权拒绝不能通过隐藏按钮绕过；404 不证明跨租户资源的存在性；409 由用户处理冲突；503 `PLATFORM_UNAVAILABLE` 等故障按失败关闭。所有写入都要结合上文的未知结果分类，不能统一自动重试。
+401 `INVALID_APP_TOKEN` / `INVALID_CONTEXT` 要求停止当前身份请求并等待平台刷新；403 `OPERATION_DENIED` / 组织范围拒绝不能通过隐藏按钮绕过；404 不证明跨租户资源的存在性；409 由用户处理冲突；503 `PLATFORM_UNAVAILABLE` 等故障按失败关闭。所有写入都要结合上文的未知结果分类，不能统一自动重试。
 
 离线迁移、只读启动校验、配置和健康检查见[后端说明](README.md)，平台联调与数据库专项测试见[开发指南](docs/development.md)，版本发布和数据库恢复见[部署指南](docs/deployment.md)。迁移历史、创建回执与提醒意图必须保留，不得删历史或修改 checksum 以启动旧构建。

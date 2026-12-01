@@ -16,8 +16,6 @@ export type MicroTheme = "light" | "dark"
 
 export type MicroNotifyVariant = "default" | "success" | "error" | "warning" | "info"
 
-export type MicroDataScope = "SELF" | "ORG" | "ORG_SUBTREE" | "TENANT"
-
 export type NotificationType = "INFO" | "SUCCESS" | "WARNING" | "SECURITY"
 
 export type MicroUser = { id: string; username: string; displayName: string }
@@ -28,17 +26,15 @@ export type MicroOrganization = { id: string; name: string; path: string }
 
 export type MicroRole = { id: string; name: string; code: string }
 
-export type MicroDataGrant = { resource: string; action: string; scope: MicroDataScope; subjectUserId: string; tenantId: string; organizationIds: (string)[] }
-
 export type MicroMenuType = "DIR" | "MENU" | "BUTTON"
 
 export type MicroMenuItem = { id: string; parentId: string | null; type: MicroMenuType; title: string; path: string | null; icon: string | null; sortOrder: number; visible: boolean; permission?: string; children?: (MicroMenuItem)[] }
 
 export type MicroApplication = { id: string; name: string; runtimeMode?: MicroRuntimeMode; entryType?: MicroEntryType; entryUrl?: string; deploymentVersion?: string | null; entryVersionId?: string | null }
 
-export type AppAuthorizationContext = { contractVersion: ContextContractVersion; contextVersion: string; expiresAt: string; appCode: string; application: MicroApplication; user: MicroUser; tenant: MicroTenant; organization: MicroOrganization; organizationScopeIds?: (string)[] | null; roles: (MicroRole)[]; permissions: (string)[]; dataGrants: (MicroDataGrant)[]; menus: (MicroMenuItem)[] }
+export type AppAuthorizationContext = { contractVersion: ContextContractVersion; contextVersion: string; expiresAt: string; appCode: string; application: MicroApplication; user: MicroUser; tenant: MicroTenant; organization: MicroOrganization; organizationScopeIds?: (string)[] | null; roles: (MicroRole)[]; permissions: (string)[]; menus: (MicroMenuItem)[] }
 
-export type MicroPropsWire = { sdkVersion?: SDKVersion; contractVersion: MicroPropsContractVersion; contextVersion: string; contextEpoch: number; expiresAt: string; tokenExpiresAt: string; deploymentVersion?: string | null; entryVersionId?: string | null; appCode: string; basePath: string; routePath: string; token: string; user: MicroUser; tenant: MicroTenant; organization: MicroOrganization; organizationScopeIds: (string)[] | null; roles: (MicroRole)[]; permissions: (string)[]; dataGrants: (MicroDataGrant)[]; theme: MicroTheme; menus: (MicroMenuItem)[] }
+export type MicroPropsWire = { sdkVersion?: SDKVersion; contractVersion: MicroPropsContractVersion; contextVersion: string; contextEpoch: number; expiresAt: string; tokenExpiresAt: string; deploymentVersion?: string | null; entryVersionId?: string | null; appCode: string; basePath: string; routePath: string; token: string; user: MicroUser; tenant: MicroTenant; organization: MicroOrganization; organizationScopeIds: (string)[] | null; roles: (MicroRole)[]; permissions: (string)[]; theme: MicroTheme; menus: (MicroMenuItem)[] }
 
 export type NotificationTarget = { kind: "USER"; userId: string; organizationId: string } | { kind: "ORGANIZATION"; organizationId: string } | { kind: "TENANT" }
 

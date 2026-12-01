@@ -191,12 +191,6 @@ struct Scenario {
     authorization_override: Option<Value>,
     identity: Identity,
     permissions: Vec<String>,
-    ticket_scope: &'static str,
-    ticket_orgs: Vec<Uuid>,
-    ticket_grant: bool,
-    notification_scope: &'static str,
-    notification_orgs: Vec<Uuid>,
-    notification_grant: bool,
     ceiling: Value,
     expires_at: Option<chrono::DateTime<Utc>>,
     context_patch: Value,
@@ -211,12 +205,6 @@ impl Scenario {
             authorization_override: None,
             identity,
             permissions: vec!["ticket:read".into(), "notification:publish".into()],
-            ticket_scope: "TENANT",
-            ticket_orgs: vec![],
-            ticket_grant: true,
-            notification_scope: "TENANT",
-            notification_orgs: vec![],
-            notification_grant: true,
             ceiling: Value::Null,
             expires_at: None,
             context_patch: json!({}),
@@ -271,29 +259,6 @@ impl Scenario {
     }
 
     fn context(&self) -> Value {
-        let mut grants = vec![];
-        for (include, resource, action, scope, organizations) in [
-            (
-                self.ticket_grant,
-                "ticket",
-                "read",
-                self.ticket_scope,
-                &self.ticket_orgs,
-            ),
-            (
-                self.notification_grant,
-                "notification",
-                "publish",
-                self.notification_scope,
-                &self.notification_orgs,
-            ),
-        ] {
-            if include {
-                grants.push(json!({"resource":resource,"action":action,"scope":scope,
-                "organizationIds":organizations.iter().map(Uuid::to_string).collect::<Vec<_>>(),
-                "tenantId":self.identity.tenant.to_string(),"subjectUserId":self.identity.user.to_string()}));
-            }
-        }
         let expiry = self
             .expires_at
             .unwrap_or_else(|| Utc::now() + chrono::Duration::seconds(28));
@@ -302,7 +267,7 @@ impl Scenario {
             "user":{"id":self.identity.user.to_string(),"username":"reminder-user","displayName":"提醒用户"},
             "tenant":{"id":self.identity.tenant.to_string()},"organization":{"id":self.identity.org.to_string(),"name":"提醒组织"},
             "application":{"id":"33333333-3333-7333-8333-333333333333"},"organizationScopeIds":self.ceiling,
-            "permissions":self.permissions,"dataGrants":grants});
+            "permissions":self.permissions});
         for (key, patch) in self.context_patch.as_object().unwrap() {
             value[key] = patch.clone();
         }
@@ -954,33 +919,12 @@ async fn ticket_and_notification_authorizations_are_independent() {
         let h = Harness::new(&f).await;
         let id = ticket(&f, f.identity, None).await;
         let before = row(&f, id).await;
-        for (case, expected) in [
-            (0, "OPERATION_DENIED"),
-            (1, "DATA_DENIED"),
-            (2, "OPERATION_DENIED"),
-            (3, "DATA_DENIED"),
-        ] {
+        for missing in ["ticket:read", "notification:publish"] {
             let mut scenario = Scenario::allowed(f.identity);
-            match case {
-                0 => scenario.permissions.retain(|p| p != "ticket:read"),
-                1 => scenario.ticket_grant = false,
-                2 => scenario.permissions.retain(|p| p != "notification:publish"),
-                _ => scenario.notification_grant = false,
-            }
+            scenario.permissions.retain(|permission| permission != missing);
             h.put("denied", scenario);
-            h.remind("denied", id, &format!("denied-{case}"))
-                .await
-                .error(403, expected);
+            h.remind("denied", id, missing).await.error(403, "OPERATION_DENIED");
         }
-        let mut duplicate = Scenario::allowed(f.identity);
-        let mut context = duplicate.context();
-        let grant = context["dataGrants"][1].clone();
-        context["dataGrants"].as_array_mut().unwrap().push(grant);
-        duplicate.context_patch = json!({"dataGrants":context["dataGrants"]});
-        h.put("duplicate", duplicate);
-        h.remind("duplicate", id, "duplicate-notify-grant")
-            .await
-            .error(403, "DATA_DENIED");
         assert!(h.calls().is_empty());
         assert_eq!(h.publication_count(), 0);
         assert_eq!(row(&f, id).await, before);
@@ -990,7 +934,7 @@ async fn ticket_and_notification_authorizations_are_independent() {
 
 #[tokio::test]
 #[ignore = "requires owned CI PostgreSQL"]
-async fn notification_scope_and_ticket_visibility_enforce_organization_ceiling() {
+async fn notification_and_ticket_visibility_enforce_organization_ceiling() {
     owned(|f| async move {
         let h = Harness::new(&f).await;
         let child = Uuid::now_v7();
@@ -1041,51 +985,12 @@ async fn notification_scope_and_ticket_visibility_enforce_organization_ceiling()
             .await
             .unwrap();
         let mut scenario = Scenario::allowed(f.identity);
-        scenario.notification_scope = "SELF";
-        h.put("scoped", scenario.clone());
-        assert_eq!(h.remind("scoped", own, "self-own").await.status, 200);
-        h.remind("scoped", assigned, "self-other")
-            .await
-            .error(403, "DATA_DENIED");
-        h.remind("scoped", child_id, "self-child")
-            .await
-            .error(403, "DATA_DENIED");
-        scenario.notification_scope = "ORG";
-        scenario.notification_orgs = vec![f.identity.org];
-        h.put("scoped", scenario.clone());
-        assert_eq!(h.remind("scoped", assigned, "org-other").await.status, 200);
-        h.remind("scoped", child_id, "org-child")
-            .await
-            .error(403, "DATA_DENIED");
-        scenario.notification_scope = "ORG_SUBTREE";
-        scenario.notification_orgs = vec![f.identity.org, child];
-        h.put("scoped", scenario.clone());
-        assert_eq!(
-            h.remind("scoped", child_id, "subtree-child").await.status,
-            200
-        );
-        h.remind("scoped", sibling_id, "subtree-sibling")
-            .await
-            .error(403, "DATA_DENIED");
-        scenario.notification_scope = "TENANT";
-        scenario.notification_orgs = vec![];
         scenario.ceiling = json!([f.identity.org.to_string(), child.to_string()]);
         h.put("scoped", scenario.clone());
-        assert_eq!(
-            h.remind("scoped", child_id, "tenant-within-ceiling")
-                .await
-                .status,
-            200
-        );
-        h.remind("scoped", sibling_id, "ceiling-sibling")
-            .await
-            .error(404, "RESOURCE_NOT_FOUND");
-        scenario.ceiling = Value::Null;
-        scenario.ticket_scope = "SELF";
-        h.put("scoped", scenario);
-        h.remind("scoped", hidden, "assignee-not-owner")
-            .await
-            .error(404, "RESOURCE_NOT_FOUND");
+        for (id, key) in [(own, "own"), (assigned, "assigned"), (hidden, "other-owner"), (child_id, "child")] {
+            assert_eq!(h.remind("scoped", id, key).await.status, 200);
+        }
+        h.remind("scoped", sibling_id, "outside-ceiling").await.error(404, "RESOURCE_NOT_FOUND");
         for id in [foreign, deleted, Uuid::now_v7()] {
             h.remind("actor", id, "invisible")
                 .await
@@ -1315,11 +1220,11 @@ async fn authorization_revocation_and_context_expiry_cannot_replay_cached_succes
             .error(401, "INVALID_APP_TOKEN");
         assert_eq!(h.calls().len(), calls);
         let mut scenario = Scenario::allowed(f.identity);
-        scenario.notification_grant = false;
+        scenario.permissions.retain(|permission| permission != "notification:publish");
         h.put("actor", scenario);
         h.remind("actor", id, "original-success")
             .await
-            .error(403, "DATA_DENIED");
+            .error(403, "OPERATION_DENIED");
         assert_eq!(h.calls().len(), calls);
         let mut scenario = Scenario::allowed(f.identity);
         scenario.context_patch =

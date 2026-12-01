@@ -19,7 +19,7 @@ use crate::{
     Config,
 };
 
-pub(crate) use policy::{Action, Authorized, ReminderAuthorized, Scope};
+pub(crate) use policy::{Action, Authorized, ReminderAuthorized};
 
 pub(crate) struct MemberListQuery<'a> {
     pub(crate) organization: uuid::Uuid,
@@ -82,6 +82,14 @@ impl Authorizer {
         let result = self.authorize_inner(token, action, request_id).await;
         timer.finish(crate::telemetry::outcome(&result));
         result
+    }
+
+
+    /// Export requires fresh export and read proofs and their organization intersection.
+    pub(crate) async fn authorize_export(&self, token: &str, request_id: &str) -> Result<Authorized, ApiError> {
+        let export = self.authorize(token, Action::Export, request_id).await?;
+        let read = self.authorize(token, Action::Read, request_id).await?;
+        policy::intersect_export(export, read)
     }
 
     async fn authorize_inner(
@@ -256,31 +264,6 @@ impl Authorized {
                 .push(" AND organization_id=ANY(")
                 .push_bind(ceiling.to_vec())
                 .push("::uuid[])");
-        }
-        match self.scope() {
-            Scope::SelfOnly => {
-                query
-                    .push(" AND owner_user_id=")
-                    .push_bind(self.filter_user());
-                if !self.grant_organization_ids().is_empty() {
-                    query
-                        .push(" AND organization_id=ANY(")
-                        .push_bind(self.grant_organization_ids().to_vec())
-                        .push("::uuid[])");
-                }
-            }
-            Scope::Org => {
-                query
-                    .push(" AND organization_id=")
-                    .push_bind(self.filter_organization());
-            }
-            Scope::OrgSubtree => {
-                query
-                    .push(" AND organization_id=ANY(")
-                    .push_bind(self.grant_organization_ids().to_vec())
-                    .push("::uuid[])");
-            }
-            Scope::Tenant => {}
         }
     }
 }

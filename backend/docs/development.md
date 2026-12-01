@@ -10,10 +10,8 @@
 
 1. 按 [bootstrap.manifest.json](../manifests/bootstrap.manifest.json)登记 `work-orders`，基础路径 `/micro/work-orders`，入口 `http://127.0.0.1:3013/index.html`，类型 `HTML`、模式 `TRUSTED`。
 2. 创建机密客户端并绑定该应用。把平台生成的 client ID 和只显示一次的 secret 保存到后端私有配置；客户端显示名称不保证等于 client ID。
-3. 创建工单菜单、`ticket:read/create/update/delete/export` 与 `notification:publish` 功能权限。为测试用户分配应用、菜单和对应资源动作的数据授权；可见菜单不等于有业务权限。
+3. 创建工单菜单、`ticket:read/create/update/delete/export` 与 `notification:publish` 功能权限。为测试用户分配应用、菜单和对应资源动作的功能权限；可见菜单不等于有业务权限。
 4. 需要分配处理人时，确保平台受控成员目录可以查询所需组织的有效直接成员。需要发送提醒时，配置通知发布授权与平台通知能力。
-
-[grants.manifest.example.json](../manifests/grants.manifest.example.json)中的 UUID 是占位符，`targets` 默认空，不会授予用户权限。
 
 ## 启动 Rust API
 
@@ -114,6 +112,6 @@ cargo test --locked --test reminder_contracts -- --ignored --test-threads=1
 
 ## 平台联调验收
 
-使用普通用户分别验证列表、详情、创建、分配处理人、合法状态转换、带版本更新、软删除、CSV 和提醒。再验证没有功能权限、没有数据授权、跨租户、组织上限、切组织、撤权、令牌更新/过期和卸载后的迟到响应。只有 `create` 权限的用户应能进入独立创建路由，不能据此读取列表。
+使用普通用户分别验证列表、详情、创建、分配处理人、合法状态转换、带版本更新、软删除、CSV 和提醒。再验证没有功能权限、跨租户、组织上限、切组织、撤权、令牌更新/过期和卸载后的迟到响应。只有 `create` 权限的用户应能进入独立创建路由，不能据此读取列表。
 
 模拟写入丢失响应时，按 [API 契约](../API.md)恢复原始事件；不要改键补发。构建与单元测试不能代替这一步，联调记录应注明平台、入口版本、网关配置、用户授权和数据库测试范围。

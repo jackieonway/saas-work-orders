@@ -49,7 +49,7 @@ cargo run --locked
 
 MACHINE 使用独立 client／credential／delegation 及租户组织范围，只开放明确批准的 read/export；不生成用户、成员或虚构组织 ID，禁止 SELF、创建、修改、删除、处理人目录与提醒。人员写入在成员／收据预读后、短事务前，用同一个原 token 再次在线核对原主体、代际、投影和数据范围，并只保留更短期限；网络检查不持有业务连接或行锁。它是独立服务间的授权检查点，不是跨 HTTP 与数据库的原子事务。
 
-成员目录使用 `/internal/platform/apps/work-orders/members[/userId]` 的 Basic＋Form POST，接受 `resource-directory/1` 外层及原成员 DTO；原三秒期限从 HTTP 开始计算，服务响应或数据库等待不能延长它。提醒使用同一私有 origin 的 `/internal/platform/apps/work-orders/notifications/{result,publish}`：独立服务 Basic，原 token 和完整原请求只在表单内。外部 USER 还须具备明确 `notification:publish` scope 映射、该 scope、发布权限及独立数据授权；MACHINE 继续拒绝。每次先查原结果，只有准确 404 `NOT_FOUND` 才发布同一请求；响应为 `resource-notification/1`，查询及发布总窗口不超过原三秒。完整权威合同见[平台资源合同](../../saas-plateform/backend/docs/designs/unified-auth/phase-15-resource-capability-contract.md)与[私有通知合同](../../saas-plateform/backend/docs/designs/unified-auth/phase-18-private-notification-contract.md)。
+成员目录使用 `/internal/platform/apps/work-orders/members[/userId]` 的 Basic＋Form POST，接受 `resource-directory/1` 外层及原成员 DTO；原三秒期限从 HTTP 开始计算，服务响应或数据库等待不能延长它。提醒使用同一私有 origin 的 `/internal/platform/apps/work-orders/notifications/{result,publish}`：独立服务 Basic，原 token 和完整原请求只在表单内。外部 USER 还须具备明确 `notification:publish` scope 映射、该 scope、发布权限和组织边界；MACHINE 继续拒绝。每次先查原结果，只有准确 404 `NOT_FOUND` 才发布同一请求；响应为 `resource-notification/1`，查询及发布总窗口不超过原三秒。完整权威合同见[平台资源合同](../../saas-plateform/backend/docs/designs/unified-auth/phase-15-resource-capability-contract.md)与[私有通知合同](../../saas-plateform/backend/docs/designs/unified-auth/phase-18-private-notification-contract.md)。
 
 提醒意图在当前 `0001` 中额外保存原 token 摘要和原授权来源摘要，不保存原 token。重试必须匹配这些不可变事实；更换登录会话、业务身份或凭据后使用旧事件键会返回 `409 REMINDER_SOURCE_CHANGED`，不得自动换键补发。先核实原通知结果，再由用户明确发起独立提醒。此结构只用于新库，不接管旧 checksum 或对已有库运行增量 DDL。
 

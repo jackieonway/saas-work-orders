@@ -29,8 +29,8 @@
     },
     {
       "path": "index.mjs",
-      "bytes": 20936,
-      "sha256": "48922ad23bfddc9d65b8d18b61769940b987405ab4e749a7003c86552734f067"
+      "bytes": 20582,
+      "sha256": "60c827613a431cbe34ee17e982adb41cc2c35b0e362876284a226720f2141493"
     },
     {
       "path": "package.json",
@@ -49,23 +49,23 @@
     },
     {
       "path": "protocol.rs",
-      "bytes": 26107,
-      "sha256": "082aae25785550ebed9461cb108c70bb6d671122ed63af6134677f6c2ba51fd8"
+      "bytes": 24662,
+      "sha256": "778258a9bc68c4b83fa1b0abea6b4743c44ed56529e0bc2c8af0738ae60ab1a8"
     },
     {
       "path": "schema.json",
-      "bytes": 25011,
-      "sha256": "51d0e9a49701e3aa85dae1c3d1b83fe80f33a5b9c79f281b5ae14988cbb87dae"
+      "bytes": 23357,
+      "sha256": "f994cfebc75c54fea20c8c45923d8252b85a4064717fa7dcbda93fbbef6cbeeb"
     },
     {
       "path": "sdk.js",
-      "bytes": 22996,
-      "sha256": "cd4143e916c4aba29cccbf1974b7b355a6aed6141a4ed45b657c37b2c94bfb71"
+      "bytes": 22640,
+      "sha256": "dc5dcd7084014fa952e626f1c663f967192a42df988269a6316636d8c033c8e6"
     },
     {
       "path": "types.d.ts",
-      "bytes": 5400,
-      "sha256": "95230d53012f3c7d835f9307a870190f45662d973740237d42326747c07ab18d"
+      "bytes": 5104,
+      "sha256": "facdad3541e3ecee6562e5ca2fa1fd59a90683fed24a3a5212dc989367943f6a"
     }
   ]
 }
