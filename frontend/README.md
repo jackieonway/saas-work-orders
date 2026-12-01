@@ -62,6 +62,6 @@ npm run preview
 
 当前已生成 `2.0.1-qiankun` 本地候选，可用 `npm run release:check -- deploy/micro-apps/work-orders/versions/2.0.1-qiankun/html` 复核。需要生成下一份候选时，按部署指南给 `release:candidate` 选择未使用的新版本；工具在 `deploy/micro-apps/work-orders/versions/` 中只新增目录，拒绝覆盖。旧 `2.0.0-qiankun` 和原 `dist/` 保留，生产 HTTPS 构建与本地候选的区别见部署指南。
 
-完整发布 `dist/`，为版本使用不可变 URL；缺失 JS/CSS 应返回 404，不能回退 HTML。构建仅覆盖自己已有的 `dist/`，自定义 `--out-dir` 只允许系统临时目录内的受控路径。生产静态镜像、缓存、跨域读取和网关步骤见[部署指南](../backend/docs/deployment.md)。
+完整发布 `dist/`，为版本使用不可变 URL；缺失 JS/CSS 应返回 404，不能回退 HTML。构建仅覆盖自己已有的 `dist/`，自定义 `--out-dir` 只允许系统临时目录内的受控路径。生产静态镜像、缓存、跨域读取和网关步骤见[部署指南](../backend/docs/development.md#构建部署与恢复)。
 
 固定 SDK 位于 `vendor/micro-sdk/`，其 `SOURCE.json` 记录来源提交、`workingTree: true` 和逐文件摘要，不能把这一副本描述为仅由提交内容复现的干净发布。构建不读取相邻 SDK 仓库。`vendor/vue.global.prod.js` 属于保留的固定材料，正式 UMD 使用 npm 锁定的 Vue 依赖。旧 iframe bridge、自定义 ESM 生命周期入口和双模式构建已从当前前端源码路径移除。

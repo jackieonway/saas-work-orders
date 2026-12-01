@@ -90,4 +90,4 @@ CSV 支持相同筛选，拒绝 `page`/`size`，最多 1000 条，超限返回 4
 
 401 `INVALID_APP_TOKEN` / `INVALID_CONTEXT` 要求停止当前身份请求并等待平台刷新；403 `OPERATION_DENIED` / 组织范围拒绝不能通过隐藏按钮绕过；404 不证明跨租户资源的存在性；409 由用户处理冲突；503 `PLATFORM_UNAVAILABLE` 等故障按失败关闭。所有写入都要结合上文的未知结果分类，不能统一自动重试。
 
-离线迁移、只读启动校验、配置和健康检查见[后端说明](README.md)，平台联调与数据库专项测试见[开发指南](docs/development.md)，版本发布和数据库恢复见[部署指南](docs/deployment.md)。迁移历史、创建回执与提醒意图必须保留，不得删历史或修改 checksum 以启动旧构建。
+离线迁移、只读启动校验、配置和健康检查见[后端说明](README.md)，平台联调与数据库专项测试见[开发指南](docs/development.md)，版本发布和数据库恢复见[部署指南](docs/development.md#构建部署与恢复)。迁移历史、创建回执与提醒意图必须保留，不得删历史或修改 checksum 以启动旧构建。

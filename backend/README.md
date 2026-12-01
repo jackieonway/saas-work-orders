@@ -1,5 +1,7 @@
 # 工单 Rust API
 
+> 工作区当前按全新安装维护，仅使用空库和现行 `0001` 基线。下文 `--import` 与 `imported` 仅记录源码中保留的导入接口，不属于当前工作区安装流程，也不构成旧 UUID 搬迁授权。
+
 正式服务是 Rust 1.97.0 的 `work-orders-api`，使用 Axum、SQLx/PostgreSQL 和 reqwest。监听地址默认 `0.0.0.0:3004`，业务前缀 `/work-orders-api`。数据库和数据库账号属于工单业务，平台仅通过 HTTP 提供身份、授权、受控成员目录和通知发布能力。
 
 ## 启动与配置
@@ -49,7 +51,7 @@ cargo run --locked
 
 MACHINE 使用独立 client／credential／delegation 及租户组织范围，只开放明确批准的 read/export；不生成用户、成员或虚构组织 ID，禁止 SELF、创建、修改、删除、处理人目录与提醒。人员写入在成员／收据预读后、短事务前，用同一个原 token 再次在线核对原主体、代际、投影和数据范围，并只保留更短期限；网络检查不持有业务连接或行锁。它是独立服务间的授权检查点，不是跨 HTTP 与数据库的原子事务。
 
-成员目录使用 `/internal/platform/apps/work-orders/members[/userId]` 的 Basic＋Form POST，接受 `resource-directory/1` 外层及原成员 DTO；原三秒期限从 HTTP 开始计算，服务响应或数据库等待不能延长它。提醒使用同一私有 origin 的 `/internal/platform/apps/work-orders/notifications/{result,publish}`：独立服务 Basic，原 token 和完整原请求只在表单内。外部 USER 还须具备明确 `notification:publish` scope 映射、该 scope、发布权限和组织边界；MACHINE 继续拒绝。每次先查原结果，只有准确 404 `NOT_FOUND` 才发布同一请求；响应为 `resource-notification/1`，查询及发布总窗口不超过原三秒。完整权威合同见[平台资源合同](../../saas-plateform/backend/docs/designs/unified-auth/phase-15-resource-capability-contract.md)与[私有通知合同](../../saas-plateform/backend/docs/designs/unified-auth/phase-18-private-notification-contract.md)。
+成员目录使用 `/internal/platform/apps/work-orders/members[/userId]` 的 Basic＋Form POST，接受 `resource-directory/1` 外层及原成员 DTO；原三秒期限从 HTTP 开始计算，服务响应或数据库等待不能延长它。提醒使用同一私有 origin 的 `/internal/platform/apps/work-orders/notifications/{result,publish}`：独立服务 Basic，原 token 和完整原请求只在表单内。外部 USER 还须具备明确 `notification:publish` scope 映射、该 scope、发布权限和组织边界；MACHINE 继续拒绝。每次先查原结果，只有准确 404 `NOT_FOUND` 才发布同一请求；响应为 `resource-notification/1`，查询及发布总窗口不超过原三秒。接口说明与源码入口见[平台授权契约](../../saas-plateform/backend/docs/application-authorization-contract.md)和[私有服务接口索引](../../saas-plateform/backend/docs/private-service-interfaces.md)；原完整独立合同缺失。
 
 提醒意图在当前 `0001` 中额外保存原 token 摘要和原授权来源摘要，不保存原 token。重试必须匹配这些不可变事实；更换登录会话、业务身份或凭据后使用旧事件键会返回 `409 REMINDER_SOURCE_CHANGED`，不得自动换键补发。先核实原通知结果，再由用户明确发起独立提醒。此结构只用于新库，不接管旧 checksum 或对已有库运行增量 DDL。
 
@@ -69,7 +71,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo build --release --locked
 ```
 
-`tests/*.rs` 中需要隔离 PostgreSQL 的测试默认忽略，普通单元测试通过不代表这些测试通过。授权单元测试默认由 Rust 拥有 HTTP 监听；若本机阻止 Rust 测试进程接受连接，可显式设置 `WORK_ORDERS_TEST_NODE` 为已安装 Node 的路径，用专有 Node 监听转发到原 Axum 测试处理器。正式 reqwest、授权断言与生产路径不变，程序不会自动降级。详细运行条件见[开发指南](docs/development.md)。本目录可直接构建 API 镜像，Compose 只负责运行已经构建的镜像，见[部署指南](docs/deployment.md)。
+`tests/*.rs` 中需要隔离 PostgreSQL 的测试默认忽略，普通单元测试通过不代表这些测试通过。授权单元测试默认由 Rust 拥有 HTTP 监听；若本机阻止 Rust 测试进程接受连接，可显式设置 `WORK_ORDERS_TEST_NODE` 为已安装 Node 的路径，用专有 Node 监听转发到原 Axum 测试处理器。正式 reqwest、授权断言与生产路径不变，程序不会自动降级。详细运行条件见[开发指南](docs/development.md)。本目录可直接构建 API 镜像，Compose 只负责运行已经构建的镜像，见[部署指南](docs/development.md#构建部署与恢复)。
 
 ## 全新数据库基线
 
